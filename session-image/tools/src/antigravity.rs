@@ -341,7 +341,7 @@ fn expand_imports(path: &Path, depth: usize, seen: &mut Vec<PathBuf>, out: &mut 
                 dir.join(rest)
             };
             if p.exists() {
-                let _ = out.push_str(&format!("\n<!-- {rest} -->\n"));
+                out.push_str(&format!("\n<!-- {rest} -->\n"));
                 expand_imports(&p, depth + 1, seen, out);
                 continue;
             }
@@ -1191,7 +1191,7 @@ mod tests {
         let running = json!({"type": "GENERIC", "status": "RUNNING", "content": "tool"});
         assert_eq!(status_of(&[]), "idle");
         assert_eq!(
-            status_of(&[user.clone()]),
+            status_of(std::slice::from_ref(&user)),
             "busy",
             "a turn with no answer yet"
         );
