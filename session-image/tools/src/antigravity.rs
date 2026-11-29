@@ -559,7 +559,11 @@ fn login_menu_showing() -> bool {
     pane().contains("Select login method")
 }
 
+/// one typist at a time: the first prompt and the inbox loop both type into the same input box
+static TYPE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn type_prompt(text: &str) -> bool {
+    let _g = TYPE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     dismiss_notice();
     if !at_input() {
         return false;
@@ -955,6 +959,7 @@ fn first_prompt_loop(wd: PathBuf) {
     let text = fs::read_to_string(&f).unwrap_or_default();
     let images = fs::read_to_string(&imgf).unwrap_or_default();
     thread::sleep(Duration::from_secs(2));
+    let _g = TYPE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     dismiss_notice();
     if !at_input() {
         say("first prompt NOT sent (the input box was not ready)");
@@ -1026,6 +1031,7 @@ fn inbox_loop() {
                 && tok.len() > 20
                 && !at_input()
             {
+                let _g = TYPE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
                 send_literal(tok);
                 thread::sleep(Duration::from_millis(400));
                 send_key("Enter");
