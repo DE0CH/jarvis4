@@ -1033,6 +1033,7 @@ fn inbox_loop() {
                 let _ = fs::remove_file(&f);
                 continue;
             }
+            dismiss_notice();
             if !at_input() || waiting_for_approval() {
                 continue;
             }
