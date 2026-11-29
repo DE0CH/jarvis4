@@ -559,6 +559,27 @@ fn login_menu_showing() -> bool {
     pane().contains("Select login method")
 }
 
+/// the OAuth URL the CLI prints, unwrapped from the pane (it wraps at the terminal's width), so Deyao can open it
+/// without copying forty lines by hand; also written to ~/artifacts/antigravity-login-url.txt
+fn login_url() -> Option<String> {
+    let p = pane();
+    let at = p.find("https://accounts.google.com")?;
+    let mut out = String::new();
+    for (i, line) in p[at..].lines().enumerate() {
+        let t = line.trim();
+        if i > 0 && !t.starts_with(|c: char| c.is_ascii_alphanumeric() || "-_%&=?/.+:".contains(c))
+        {
+            break;
+        }
+        out.push_str(t);
+        if t.contains("state=") {
+            break;
+        }
+    }
+    // a partial URL is useless: the pager may cut it below the fold, and then the Terminal panel is the place to read it
+    (out.contains("state=") && out.len() > 30).then_some(out)
+}
+
 /// one typist at a time: the first prompt and the inbox loop both type into the same input box
 static TYPE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -1158,9 +1179,17 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             thread::sleep(Duration::from_millis(300));
             send_key("Enter");
             oauth_chosen = true;
-            say(
-                "sign-in needed: the URL is in the Terminal panel; send the code it gives as a message here",
-            );
+            thread::sleep(Duration::from_secs(4));
+            if let Some(url) = login_url() {
+                let f = Path::new(HOME).join("artifacts/antigravity-login-url.txt");
+                let _ = write_mode(&f, &url, 0o600);
+                say(&format!("SIGN-IN URL: {url}"));
+                say("open it, then send the code the page gives as a message here");
+            } else {
+                say(
+                    "sign-in needed: the URL is in the Terminal panel; send the code it gives as a message here",
+                );
+            }
         }
         if agy_pid() == 0 {
             if let Err(e) = ensure_agy() {
