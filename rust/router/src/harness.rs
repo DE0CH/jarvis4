@@ -15,6 +15,8 @@
 //!               chat web app at chat.deyaochen.com
 //! dsh           DeepSeek Harness (Deyao's fork DE0CH/deepseek-harness) on OpenRouter, routed only to DeepSeek's own
 //!               endpoint (`dsh/<OpenRouter slug>`; only the dated slugs have one): its web UI on the session's origin
+//! antigravity   Google Antigravity CLI (`agy`) on Deyao's Google AI Ultra plan (`antigravity/gemini-4-neon-*`): the
+//!               Antigravity Remote Control dashboard is the remote; the Google login comes from the `antigravity` store
 //! ```
 //!
 //! The OpenCode list is Jarvis 1's curated one (every slug checked for tool calling on OpenRouter; prices are $/M
@@ -99,6 +101,21 @@ pub const MODEL_CATALOG: &[ModelChoice] = &[
         "DeepSeek V4.1 Flash — $0.15 / $0.60",
         "dsh",
     ),
+    m(
+        "antigravity/gemini-4-neon-high",
+        "Gemini 4 Neon · High — Google AI Ultra",
+        "antigravity",
+    ),
+    m(
+        "antigravity/gemini-4-neon-xhigh",
+        "Gemini 4 Neon · XHigh — Google AI Ultra",
+        "antigravity",
+    ),
+    m(
+        "antigravity/gemini-4-neon-medium",
+        "Gemini 4 Neon · Medium — Google AI Ultra",
+        "antigravity",
+    ),
 ];
 
 /// the first model of each harness is its default: Opus 5.5 for the Claude ones (Deyao, 2026-11-17)
@@ -124,6 +141,11 @@ pub const HARNESS_INFO: &[(&str, &str, &str)] = &[
         "dsh",
         "DeepSeek Harness · OpenRouter",
         "DeepSeek V4 on DeepSeek's endpoint · web UI",
+    ),
+    (
+        "antigravity",
+        "Antigravity CLI · Gemini",
+        "Gemini 4 Neon on Google AI Ultra · Antigravity Remote Control dashboard",
     ),
 ];
 
@@ -208,4 +230,43 @@ pub fn register_harnesses(reg: &mut Registrar) {
                 "defaultHarness": r.default_harness()}),
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// the catalog, the harness list and the policy agree: a harness the policy offers has a model and a label, and
+    /// every model belongs to an offered harness (the New session form shows exactly these)
+    #[test]
+    fn catalog_and_policy_agree() {
+        let p = crate::policy::load_policy(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../policy/stores.json"
+        ))
+        .expect("policy/stores.json");
+        for h in p.harnesses.keys() {
+            assert!(
+                !default_model(h).is_empty(),
+                "{h}: no model in MODEL_CATALOG"
+            );
+            assert!(
+                HARNESS_INFO.iter().any(|(n, _, _)| *n == h.as_str()),
+                "{h}: no HARNESS_INFO line"
+            );
+        }
+        for m in MODEL_CATALOG {
+            assert!(
+                p.harnesses.contains_key(m.harness),
+                "{}: harness {} is not in the policy",
+                m.id,
+                m.harness
+            );
+        }
+        let mut ids: Vec<&str> = MODEL_CATALOG.iter().map(|m| m.id).collect();
+        ids.sort();
+        let n = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "duplicate model id in MODEL_CATALOG");
+    }
 }

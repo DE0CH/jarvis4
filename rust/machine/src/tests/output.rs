@@ -306,6 +306,9 @@ fn harness_kinds() {
         ("opencode", [true, false, false]),
         ("openclaw", [true, false, false]),
         ("paseo-claude", [true, true, true]),
+        ("aviary", [true, true, true]),
+        ("dsh", [true, false, false]),
+        ("antigravity", [true, false, false]),
     ] {
         assert_eq!(
             [via_harness_send(h), runs_claude_code(h), proxy_login(h)],

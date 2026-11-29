@@ -695,8 +695,9 @@ predecessor's signed snapshot. The supervisor reports the root disk and the volu
 **Harnesses.** The cert's options name the harness; `harness-claude.sh` (the entrypoint's launcher) execs the others'
 launchers. Each keeps what Jarvis reads in a Claude session's shape (a registry entry in `~/.claude/sessions/`,
 transcripts in `~/.claude/projects/`, the tmux session `claude` for the terminal), so auto-pause, attention, the stall
-watchdog, one-shot, snapshots and archives have one path; all but `claude` take Jarvis's messages through
-`harness-send` and publish their front end on the session's tunnel origin (store `tunnel`).
+watchdog, one-shot, snapshots and archives have one path; all but `claude` take Jarvis's messages as a queued prompt
+(`harness-send --queue`, or the machine writing the same inbox for `antigravity`), and all but `claude` and
+`antigravity` publish their front end on the session's tunnel origin (store `tunnel`).
 
 | harness | agent | front end | LLM login |
 |---|---|---|---|
@@ -705,6 +706,7 @@ watchdog, one-shot, snapshots and archives have one path; all but `claude` take 
 | `openclaw` | claw-code, run per turn by an OpenClaw gateway | the OpenClaw app + Control UI | the session's Claude account, sent by `api-proxy.js` |
 | `paseo-claude` (Deyao, 2026-10-20) | the image's unmodified Claude Code, driven by a Paseo daemon through the Claude Agent SDK | the Paseo app (relay) + the daemon's web UI | the session's Claude account, sent by `api-proxy.js` per request |
 | `aviary` (Deyao, 2026-11-11) | the image's unmodified Claude Code, driven by DE0CH/aviary's supervisor (YYC AI's build) in its own PID + mount namespace | Jarvis 4's chat web app, chat.deyaochen.com (aviary's pigeon + magpie, DE0CH/deyao-ai) | the session's Claude account, sent by the machine's `aviary-gateway` per request |
+| `antigravity` (Deyao, 2026-11-29) | Google's Antigravity CLI `agy`, Gemini 4 Neon, in tmux | Google's Antigravity Remote Control dashboard (antigravity.google.com) | the OAuth token in the store `antigravity`, restored by the launcher |
 
 Claude Code · Paseo (`harness-paseo-claude.sh`, DECISIONS 204): Claude Code loads the working dir's CLAUDE.md, skills,
 settings, hooks (the worker count) and MCP servers itself; its transcripts are its own; a pause keeps `~/.paseo` and the

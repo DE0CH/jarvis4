@@ -7,11 +7,13 @@
 //!   jarvis-tail                     another session's conversation as it is now (tail.rs)
 //!   aviary-sandbox                  (as root) an aviary session's sandbox in aviary's own image (aviary_sandbox.rs)
 //!   session-entrypoint              the session's steps before its harness, then the harness (entrypoint.rs)
+//!   harness-antigravity             Gemini 4 Neon in Antigravity CLI (antigravity.rs)
 //!   workspace-layer                 the multi-repo workspace's CLAUDE.md, links and settings (workspace_layer.rs)
 //!   yyc-talos                       YYC's Talos cluster: tunnel, configs, node configs, add-ons (yyc_talos.rs)
 //! or `jarvis-tools <tool> …`. Every router call goes to `$JARVIS_URL/api/sessions/$SESSION_ID/…`: the machine's local
 //! proxy signs it with the machine key and forwards it to the router (/m/api).
 
+mod antigravity;
 mod aviary;
 mod aviary_sandbox;
 mod entrypoint;
@@ -91,6 +93,8 @@ fn main() -> ExitCode {
         "time-machine" => (timemachine::run(&args), "ERROR"),
         "jarvis-tail" => (tail::run(&args), "ERROR"),
         "session-entrypoint" => (entrypoint::run(), entrypoint::TAG),
+        // Gemini 4 Neon in Antigravity CLI (antigravity.rs)
+        "harness-antigravity" => (antigravity::run(&args), antigravity::TAG),
         "workspace-layer" => (workspace_layer::run(&args), workspace_layer::TAG),
         "yyc-talos" => (yyc_talos::run_cli(&args), "ERROR"),
         "retire-session" => (
@@ -99,7 +103,7 @@ fn main() -> ExitCode {
         ),
         _ => (
             Err(
-                "usage: jarvis-tools schedule-wakeup|schedule-cron|retire-session|time-machine|jarvis-tail|aviary-sandbox|workspace-layer|session-entrypoint|yyc-talos …"
+                "usage: jarvis-tools schedule-wakeup|schedule-cron|retire-session|time-machine|jarvis-tail|aviary-sandbox|workspace-layer|session-entrypoint|harness-antigravity|yyc-talos …"
                     .into(),
             ),
             "ERROR",

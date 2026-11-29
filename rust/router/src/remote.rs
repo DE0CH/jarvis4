@@ -41,7 +41,7 @@ pub const REMOTE_HOLDER: &str = "remote";
 pub fn remote_harness(h: &str) -> bool {
     matches!(
         h,
-        "opencode" | "openclaw" | "paseo-claude" | "aviary" | "dsh"
+        "opencode" | "openclaw" | "paseo-claude" | "aviary" | "dsh" | "antigravity"
     )
 }
 
@@ -200,6 +200,14 @@ impl Router {
                 ..Default::default()
             };
         }
+        // Antigravity's own Remote Control dashboard: the machine registers there, nothing to read from this side
+        if s.harness == "antigravity" {
+            return RemoteInfo {
+                web_url: "https://antigravity.google.com".into(),
+                harness: s.harness.clone(),
+                ..Default::default()
+            };
+        }
         if s.harness == "dsh" {
             return RemoteInfo {
                 web_url: dsh_web_url(&s.id),
@@ -265,7 +273,7 @@ impl Router {
             return write_error(
                 w,
                 400,
-                "harness must be openclaw, opencode, paseo-claude, paseo, aviary or dsh",
+                "harness must be openclaw, opencode, paseo-claude, paseo, aviary, dsh or antigravity",
             );
         }
         let matches = |h: &str| h == harness || (harness == "paseo" && paseo_harness(h));
@@ -315,7 +323,7 @@ impl Router {
                                     o.insert("url".into(), Value::Null);
                                     o.insert("token".into(), Value::Null);
                                 }
-                                "aviary" | "dsh" => {
+                                "aviary" | "dsh" | "antigravity" => {
                                     o.insert("webUrl".into(), Value::Null);
                                 }
                                 _ => {
@@ -330,7 +338,7 @@ impl Router {
                                 o.insert("token".into(), json!(info.token));
                                 o.insert("webUrl".into(), json!(info.web_url));
                             }
-                            "aviary" | "dsh" => {
+                            "aviary" | "dsh" | "antigravity" => {
                                 o.insert("webUrl".into(), json!(info.web_url));
                             }
                             _ => {

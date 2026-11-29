@@ -573,6 +573,11 @@ pub fn run_with_input(
 
 /// the text into the harness (the same as the router's old exec path, run here)
 pub fn send_to_harness(harness: &str, mode: &str, from: &str, text: &str) -> Result<()> {
+    if harness == "antigravity" {
+        // its launcher is a Rust tool (harness-antigravity): spool the prompt exactly as `harness-send --queue` does,
+        // and the launcher's inbox loop types it into the CLI as Deyao's own prompt
+        return queue_inbox(text);
+    }
     let (send, cfg) = channel();
     let cmd = if via_harness_send(harness) {
         session_command("/usr/local/bin/harness-send", &["--queue"])
@@ -602,14 +607,44 @@ pub fn send_to_harness(harness: &str, mode: &str, from: &str, text: &str) -> Res
     }
 }
 
+/// `harness-send --queue`'s file, written here for the antigravity harness (whose launcher is Rust, not a shell
+/// script): ~/.claude/harness-inbox/<nanos>.txt, readable by claude, deleted by the launcher once typed
+fn queue_inbox(text: &str) -> Result<()> {
+    let dir = paths::claude_home().join(".claude/harness-inbox");
+    std::fs::create_dir_all(&dir)?;
+    // the launcher (user claude) writes and deletes in this directory: it must be claude's, even when root made it
+    let ids = crate::session::session();
+    let (uid, gid) = (
+        nix::unistd::Uid::from_raw(ids.uid),
+        nix::unistd::Gid::from_raw(ids.gid),
+    );
+    let _ = nix::unistd::chown(&dir, Some(uid), Some(gid));
+    let ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = dir.join(format!("{ns}.txt.tmp"));
+    let dst = dir.join(format!("{ns}.txt"));
+    std::fs::write(&tmp, text)?;
+    let _ = nix::unistd::chown(&tmp, Some(uid), Some(gid));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644));
+    }
+    std::fs::rename(&tmp, &dst)?;
+    Ok(())
+}
+
 /// the machine's aviary-gateway (harness-aviary.sh starts it; harness-send posts there too); tests give their own
 pub const AVIARY_GATEWAY: &str = "http://127.0.0.1:3128";
 pub static TEST_AVIARY_GATEWAY: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
 
 /// Whether the harness can be interrupted for a message ([`interrupt_harness`]): Claude Code in its tmux pane and
-/// aviary. The others (Paseo, OpenClaw, opencode, dsh) take every message as [`send_to_harness`] gives it.
+/// aviary. The others (Paseo, OpenClaw, opencode, dsh, antigravity) take every message as [`send_to_harness`] gives it.
 pub fn interrupts(harness: &str) -> bool {
-    harness == "aviary" || !via_harness_send(harness)
+    // antigravity takes the prompt into its input box, queued behind the running turn (as Deyao's own typing would be)
+    harness == "aviary" || (!via_harness_send(harness) && harness != "antigravity")
 }
 
 /// A Jarvis message that interrupts the running turn instead of joining it at the next tool result, as every other

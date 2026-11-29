@@ -3280,3 +3280,18 @@ blue refused the takeover with 409 "this core isn't standing by": no core served
      subcommands, e2e/kernel is e2e-kernel's own driver, e2e/aviary has a phone of its own. *Change*: a component
      that must differ from its Go behaviour is a kernel release like any other; the vectors stay as the Go kernel
      wrote them.
+
+281. **A Gemini harness: Antigravity CLI, its own dashboard, the login in a store (Deyao, 2026-11-29: "set up Google
+     Gemini Neon and its corresponding harness … as another harness option").** `antigravity`, models
+     `antigravity/gemini-4-neon-{high,xhigh,medium}`: `agy --remote-control` runs Gemini 4 Neon in the tmux pane and
+     the Antigravity Remote Control dashboard (antigravity.google.com) is the remote, so this is the one harness
+     besides `claude` with no front end on the session's tunnel. The launcher is Rust (`session-image/tools/src/
+     antigravity.rs`, argv `harness-antigravity`; shell scripts are banned, 276/17-11) and the entrypoint execs it
+     for SESSION_HARNESS=antigravity; it keeps the shim, transcripts, first prompt, one-shot and inbox in the shapes
+     the others use, and the machine writes that inbox itself for this harness (deliver.rs `queue_inbox`) instead of
+     calling `harness-send`. *Why not baked in*: the image is at 7.99e9 of Fly's 8 GiB unpack limit and `agy` is
+     281 MB, so it is fetched on first use against the sha512 in `session-image/tools/antigravity.json`. *Why a
+     store*: the machine is ephemeral and the CLI's only login is a Google OAuth token; `ANTIGRAVITY_TOKEN` in the
+     sensitive store `antigravity` is restored at boot and a refreshed token is written back. The CLI's onboarding,
+     trust prompt and `~/.gemini/GEMINI.md` (the working dir's CLAUDE.md with its `@` includes expanded) are
+     pre-seeded, and `~/.gemini` is in the pause snapshot without the CLI's logs, updates and built-in files.

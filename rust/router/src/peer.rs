@@ -9,7 +9,7 @@ pub const PEER_MAX_TEXT: usize = 16000;
 pub fn harness_send(h: &str) -> bool {
     matches!(
         h,
-        "opencode" | "openclaw" | "paseo-claude" | "aviary" | "dsh"
+        "opencode" | "openclaw" | "paseo-claude" | "aviary" | "dsh" | "antigravity"
     )
 }
 

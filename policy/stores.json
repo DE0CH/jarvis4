@@ -38,6 +38,11 @@
         "aviary-gw"
       ],
       "claudeAccount": true
+    },
+    "antigravity": {
+      "stores": [
+        "antigravity"
+      ]
     }
   }
 }

@@ -15,7 +15,7 @@
 pub fn via_harness_send(h: &str) -> bool {
     matches!(
         h,
-        "opencode" | "openclaw" | "paseo-claude" | "aviary" | "dsh"
+        "opencode" | "openclaw" | "paseo-claude" | "aviary" | "dsh" | "antigravity"
     )
 }
 

@@ -39,6 +39,7 @@ pub const SNAPSHOT_PATHS: &[&str] = &[
     ".openclaw",
     ".dsh",
     ".claude/.dsh-session",
+    ".gemini",
     "workspace",
     "artifacts",
 ];
@@ -76,6 +77,13 @@ const SNAPSHOT_SKIP: &[&str] = &[
     ".openclaw/gateway.pid",
     ".dsh/profiles/*/node_modules",
     ".dsh/*.lock",
+    // the Antigravity CLI's logs, its downloaded updates and built-in plugins/skills (the CLI re-creates those; an
+    // updater download is the whole 281 MB binary)
+    ".gemini/antigravity-cli/log",
+    ".gemini/antigravity-cli/updater",
+    ".gemini/antigravity-cli/builtin",
+    ".gemini/antigravity-cli/crashes",
+    ".gemini/antigravity-cli/cache/marketplaces",
 ];
 
 /// Go's filepath.Match for the patterns above (`*` matches within one path segment)

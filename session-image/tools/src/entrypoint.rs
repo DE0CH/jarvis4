@@ -348,10 +348,15 @@ pub fn run() -> Result<ExitCode, String> {
         }
     }
 
-    let err = Command::new("/usr/local/bin/harness-claude.sh")
-        .arg(&wd)
-        .exec();
-    Err(format!("exec harness-claude.sh: {err}"))
+    // a harness whose launcher is a jarvis-tools subcommand runs it directly; every other harness goes through
+    // harness-claude.sh's dispatcher (Deyao, 2026-11-29: shell scripts are banned, so the new one is Rust)
+    let launcher = if std::env::var("SESSION_HARNESS").unwrap_or_default() == "antigravity" {
+        "/usr/local/bin/harness-antigravity"
+    } else {
+        "/usr/local/bin/harness-claude.sh"
+    };
+    let err = Command::new(launcher).arg(&wd).exec();
+    Err(format!("exec {launcher}: {err}"))
 }
 
 #[cfg(test)]
