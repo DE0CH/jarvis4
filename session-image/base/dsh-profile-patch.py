@@ -6,7 +6,7 @@ usage: dsh-profile-patch.py DUMP.yml MODELS_JSON DEFAULT_MODEL SKILL_DIR... > co
 DUMP.yml is `dsh --profile web --dump-config` of the installed dsh with the profile patch emptied, so the result
 always matches the installed version. dsh offers no per-row patch inside an agent preset: a profile patch keyed by
 a preset row replaces that row's whole config. So every preset is copied and, inside it:
-  agent-instructions  expandImports on (the workspace AGENTS.md is only `@<repo>/AGENTS.md` lines and claude-env's
+  agent-instructions  expandImports on (the workspace CLAUDE.md is only `@<repo>/CLAUDE.md` lines and claude-env's
                       imports lessons.md) and a budget that holds those chains
   skill-filesystem    customSkillDirs = the Claude Code skill roots (the workspace's .claude/skills, ~/.claude/skills)
 Plus the model route `openrouter-deepseek`: OpenRouter's OpenAI-compatible API with routing pinned to the DeepSeek provider
