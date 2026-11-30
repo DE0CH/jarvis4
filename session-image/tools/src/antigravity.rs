@@ -1372,8 +1372,14 @@ mod tests {
 
     #[test]
     fn proc_stat_parses_state_and_ppid() {
-        assert_eq!(proc_stat_state_ppid("132 (agy) Z 1 132 132 0 -1"), Some(('Z', 1)));
-        assert_eq!(proc_stat_state_ppid("161 (agy) S 160 161 160 34817"), Some(('S', 160)));
+        assert_eq!(
+            proc_stat_state_ppid("132 (agy) Z 1 132 132 0 -1"),
+            Some(('Z', 1))
+        );
+        assert_eq!(
+            proc_stat_state_ppid("161 (agy) S 160 161 160 34817"),
+            Some(('S', 160))
+        );
         assert_eq!(
             proc_stat_state_ppid("999 (foo (bar)) R 161 999"),
             Some(('R', 161))
