@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 pub const REG_CMD: &str = concat!(
     r#"for f in /home/claude/.claude/sessions/*.json; do cat "$f" 2>/dev/null; echo; done; echo __TITLES__; "#,
     r#"for f in /home/claude/.claude/projects/*/*.jsonl; do t=$(grep -h '"type":"ai-title"' "$f" 2>/dev/null | tail -1); [ -n "$t" ] && echo "$t"; done; "#,
-    r#"echo __BG__; for f in /home/claude/.claude/sessions/*.json; do p=$(grep -o '"pid":[0-9]*' "$f" | head -1 | cut -d: -f2); [ -n "$p" ] && echo "$p $(pgrep -c -P "$p" -f shell-snapshots 2>/dev/null || echo 0)"; done; "#,
+    r#"echo __BG__; for f in /home/claude/.claude/sessions/*.json; do p=$(grep -o '"pid":[0-9]*' "$f" | head -1 | cut -d: -f2); [ -n "$p" ] || continue; if grep -q '"harness":"antigravity"' "$f"; then echo "$p $(ps -o stat= --ppid "$p" 2>/dev/null | awk 'NF && $1 !~ /^Z/{c++} END{print c+0}')"; else echo "$p $(pgrep -c -P "$p" -f shell-snapshots 2>/dev/null || echo 0)"; fi; done; "#,
     r#"echo __ONESHOT__; cat /home/claude/.claude/.one-shot-done 2>/dev/null; "#,
     r#"echo __AUTH__; for f in $(ls -t /home/claude/.claude/projects/*/*.jsonl 2>/dev/null | head -3); do "#,
     r#"l=$(tail -c 400000 "$f" 2>/dev/null | grep '"type":"assistant"' | tail -1); "#,

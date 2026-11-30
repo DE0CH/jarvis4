@@ -453,6 +453,15 @@ fn type_text(text: &str) {
     }
 }
 
+/// Parse `(state, ppid)` from a Linux `/proc/<pid>/stat` line (`<pid> (<comm>) <state> <ppid> ...`).
+fn proc_stat_state_ppid(stat: &str) -> Option<(char, u32)> {
+    let after = stat.rsplit_once(')')?.1.trim_start();
+    let mut parts = after.split_whitespace();
+    let state = parts.next()?.chars().next()?;
+    let ppid = parts.next()?.parse::<u32>().ok()?;
+    Some((state, ppid))
+}
+
 fn agy_pid() -> u32 {
     fs::read_dir("/proc")
         .into_iter()
@@ -460,11 +469,37 @@ fn agy_pid() -> u32 {
         .flatten()
         .filter_map(|e| e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()))
         .find(|pid| {
-            fs::read(format!("/proc/{pid}/comm"))
+            let is_agy = fs::read(format!("/proc/{pid}/comm"))
                 .map(|b| String::from_utf8_lossy(&b).trim() == "agy")
-                .unwrap_or(false)
+                .unwrap_or(false);
+            if !is_agy {
+                return false;
+            }
+            // Skip defunct/zombie `agy` processes so we never report a dead PID or miss a crash.
+            fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|s| proc_stat_state_ppid(&s))
+                .is_some_and(|(state, _)| state != 'Z' && state != 'X')
         })
         .unwrap_or(0)
+}
+
+fn live_children(parent: u32) -> usize {
+    if parent == 0 {
+        return 0;
+    }
+    fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()))
+        .filter(|pid| {
+            fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|s| proc_stat_state_ppid(&s))
+                .is_some_and(|(state, ppid)| ppid == parent && state != 'Z' && state != 'X')
+        })
+        .count()
 }
 
 fn model_name() -> String {
@@ -1130,7 +1165,8 @@ fn one_shot_loop(wd: PathBuf) {
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
         let now = now_ms() / 1000;
-        if status == "idle" && ts > sent_ms {
+        let bg = live_children(agy_pid());
+        if status == "idle" && bg == 0 && ts > sent_ms {
             if idle_since == 0 {
                 idle_since = now;
             }
@@ -1332,5 +1368,16 @@ mod tests {
         truncate_utf8(&mut utf8, 2);
         assert_eq!(utf8, "a");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn proc_stat_parses_state_and_ppid() {
+        assert_eq!(proc_stat_state_ppid("132 (agy) Z 1 132 132 0 -1"), Some(('Z', 1)));
+        assert_eq!(proc_stat_state_ppid("161 (agy) S 160 161 160 34817"), Some(('S', 160)));
+        assert_eq!(
+            proc_stat_state_ppid("999 (foo (bar)) R 161 999"),
+            Some(('R', 161))
+        );
+        assert_eq!(proc_stat_state_ppid("malformed"), None);
     }
 }
