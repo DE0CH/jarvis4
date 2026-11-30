@@ -313,15 +313,14 @@ func sse(w io.Writer, typ string, data any) {
 	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", typ, b)
 }
 
-// sessionModel: the model the run's session starts on (E2E_MODEL): by default the newest Claude model of the menu,
-// the one a pinned Claude Code is the likeliest not to recognise (2.1.304 ran Fable 5.2 at 200k, 2026-11-16); an
-// OpenRouter one (aviary/z-ai/glm-5.3) sends the agent's turns to the stand-in OpenRouter, the title call still to
-// the Claude one.
+// sessionModel: the model the run's session starts on (E2E_MODEL): by default the catalog's aviary model
+// (hermit-jarvis's test settings.json starts the conversation on its default Claude model at 1M context); an
+// OpenRouter one (aviary/z-ai/glm-5.3) sends the agent's turns to the stand-in OpenRouter.
 func sessionModel() string {
 	if m := os.Getenv("E2E_MODEL"); m != "" {
 		return m
 	}
-	return "aviary/claude-fable-5-2"
+	return "aviary/gemini-4-neon"
 }
 
 // openRouterKey: the OPENROUTER_API of the run's store, which only the stand-in OpenRouter takes.

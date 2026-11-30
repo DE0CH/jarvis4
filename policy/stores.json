@@ -33,11 +33,11 @@
     },
     "aviary": {
       "stores": [
+        "antigravity",
         "openrouter",
         "tunnel",
         "aviary-gw"
-      ],
-      "claudeAccount": true
+      ]
     },
     "antigravity": {
       "stores": [

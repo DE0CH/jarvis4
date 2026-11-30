@@ -274,7 +274,7 @@ export type CoreStore = {
 // doesn't offer them in pickers or list them in summaries
 export type Policy = Record<string, string[]>;
 // the harnesses that run on a Claude account (policy/stores.json `claudeAccount`), filled by loadPolicy
-export const accountHarnesses = new Set<string>(["claude", "openclaw", "paseo-claude", "aviary"]);
+export const accountHarnesses = new Set<string>(["claude", "openclaw", "paseo-claude"]);
 export async function loadPolicy(): Promise<Policy> {
   const j = await api<{ harnesses?: Record<string, { stores?: string[]; claudeAccount?: boolean }> }>("GET", "api/policy");
   const out: Policy = {};

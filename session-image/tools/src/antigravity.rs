@@ -171,7 +171,7 @@ fn read_json(path: &Path) -> Value {
 }
 
 /// the store's token into the CLI's file when the file is missing (or empty): a fresh machine has no login
-fn restore_token() {
+pub(crate) fn restore_token() {
     let path = Path::new(AGY_DATA).join("antigravity-oauth-token");
     if fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false) {
         return;
@@ -190,7 +190,7 @@ fn restore_token() {
 }
 
 /// a token the CLI refreshed (it rewrites the file) goes back to the store, so the next machine starts signed in
-fn sync_token() {
+pub(crate) fn sync_token() {
     let path = Path::new(AGY_DATA).join("antigravity-oauth-token");
     let Ok(tok) = fs::read_to_string(&path) else {
         return;

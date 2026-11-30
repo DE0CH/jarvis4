@@ -39,8 +39,8 @@ fn session_models() {
             "paseo/claude-opus-5-5",
         ),
         ("paseo-claude", "claude-opus-5-5", "paseo/claude-opus-5-5"),
-        ("aviary", "", "aviary/claude-opus-5-5"),
-        ("aviary", "aviary/z-ai/glm-5.3", "aviary/z-ai/glm-5.3"), // GLM 5.3 beside the Claude models (Deyao, 2026-11-12)
+        ("aviary", "", "aviary/gemini-4-neon"),
+        ("aviary", "aviary/gemini-4-neon", "aviary/gemini-4-neon"),
     ] {
         let got = session_model(harness, input);
         assert!(
@@ -84,7 +84,7 @@ fn models_list() {
     let ta = new_test_router_with(|_| {}, None, policy_of(&["claude", "opencode", "aviary"]));
     let av = get(&ta.r, "");
     assert!(
-        av["defaultHarness"] == "aviary" && av["default"] == "aviary/claude-opus-5-5",
+        av["defaultHarness"] == "aviary" && av["default"] == "aviary/gemini-4-neon",
         "{} {}",
         av["defaultHarness"],
         av["default"]
@@ -422,17 +422,17 @@ fn aviary_remote() {
     let s = &ss["sAV"];
     assert!(
         s["webUrl"] == conv_url.as_str()
-            && s["model"] == "aviary/claude-opus-5-5"
+            && s["model"] == "aviary/gemini-4-neon"
             && s["error"].is_null(),
         "{s}"
     );
     let s = &ss["sAP"];
     assert!(s["state"] == "paused" && s["webUrl"].is_null(), "{s}");
     assert!(
-        proxy_login_harness("aviary")
+        !proxy_login_harness("aviary")
             && crate::peer::harness_send("aviary")
             && crate::devices::device_scheme("hermit").is_empty(),
-        "aviary: an account switch through its gateway, harness-send and hermit-jarvis's pairing"
+        "aviary: Antigravity (no Claude account switch), harness-send and hermit-jarvis's pairing"
     );
     assert!(
         crate::devices::device_scheme("jarvis4chat").is_empty() && !proxy_login_harness("cloudcli"),

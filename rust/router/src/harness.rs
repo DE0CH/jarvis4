@@ -9,10 +9,10 @@
 //!               app + Control UI
 //! paseo-claude  Claude Code driven by a Paseo daemon (`paseo/<Claude model id>`), Claude subscription through
 //!               api-proxy.js (so an account switch needs no restart, accountswap.rs): the Paseo app + web UI
-//! aviary        Claude Code driven by DE0CH/aviary's supervisor (`aviary/<model id>`), the same supervisor YYC AI's
-//!               sandboxes run, with Jarvis 4's own pigeon, magpie and hermit (DE0CH/aviary jarvis/hermit/README.md); Claude
-//!               subscription, or GLM 5.3 on OpenRouter (z.ai's own host), through the machine's aviary-gateway: the
-//!               chat web app at chat.deyaochen.com
+//! aviary        Google Antigravity CLI (`agy`) driven by DE0CH/aviary's supervisor (`aviary/<model id>`), sharing
+//!               YYC AI's hermit-sandbox image, with Jarvis 4's own pigeon, magpie and hermit (DE0CH/aviary
+//!               jarvis/hermit/README.md); Gemini 4 Neon on Deyao's Google AI Ultra plan (`antigravity` store),
+//!               OpenRouter for titles/embeddings through aviary-gateway: the chat web app at chat.deyaochen.com
 //! dsh           DeepSeek Harness (Deyao's fork DE0CH/deepseek-harness) on OpenRouter, routed only to DeepSeek's own
 //!               endpoint (`dsh/<OpenRouter slug>`; only the dated slugs have one): its web UI on the session's origin
 //! antigravity   Google Antigravity CLI (`agy`) on Deyao's Google AI Ultra plan (`antigravity/gemini-4-neon-*`): the
@@ -78,17 +78,9 @@ pub const MODEL_CATALOG: &[ModelChoice] = &[
     m("openclaw/claude-fable-5-2", "Fable 5.2", "openclaw"),
     m("paseo/claude-opus-5-5", "Opus 5.5", "paseo-claude"),
     m("paseo/claude-fable-5-2", "Fable 5.2", "paseo-claude"),
-    m("aviary/claude-opus-5-5", "Opus 5.5", "aviary"),
-    m("aviary/claude-fable-5-2", "Fable 5.2", "aviary"),
-    m("aviary/z-ai/glm-5.3", "GLM 5.3 — $1.40 / $4.40", "aviary"),
     m(
-        "aviary/deepseek/deepseek-v4.1-flash-1017",
-        "DeepSeek V4.1 Flash — $0.30 / $1.20",
-        "aviary",
-    ),
-    m(
-        "aviary/moonshotai/kimi-k3.1-pro",
-        "Kimi K3.1 Pro — $2.00 / $10.00",
+        "aviary/gemini-4-neon",
+        "Gemini 4 Neon — Google AI Ultra",
         "aviary",
     ),
     m(
@@ -134,8 +126,8 @@ pub const HARNESS_INFO: &[(&str, &str, &str)] = &[
     ),
     (
         "aviary",
-        "Claude Code · aviary",
-        "Claude subscription or OpenRouter · chat.deyaochen.com",
+        "Antigravity · aviary",
+        "Gemini 4 Neon on Google AI Ultra · chat.deyaochen.com",
     ),
     (
         "dsh",
@@ -156,10 +148,9 @@ pub fn paseo_harness(h: &str) -> bool {
 }
 
 /// Claude Code reaches the API only through api-proxy.js, which sends the session's current Claude login per request
-/// (session-image harness-paseo-claude.sh; harness-aviary.sh's aviary-gateway): a running session switches accounts
-/// with no restart
+/// (session-image harness-paseo-claude.sh): a running session switches accounts with no restart
 pub fn proxy_login_harness(h: &str) -> bool {
-    h == "paseo-claude" || h == "aviary"
+    h == "paseo-claude"
 }
 
 pub fn default_model(harness: &str) -> &'static str {

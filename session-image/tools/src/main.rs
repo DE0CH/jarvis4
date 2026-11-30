@@ -17,6 +17,7 @@ mod antigravity;
 mod aviary;
 mod aviary_sandbox;
 mod entrypoint;
+mod harness_aviary;
 mod retire;
 mod schedule;
 mod tail;
@@ -95,6 +96,8 @@ fn main() -> ExitCode {
         "session-entrypoint" => (entrypoint::run(), entrypoint::TAG),
         // Gemini 4 Neon in Antigravity CLI (antigravity.rs)
         "harness-antigravity" => (antigravity::run(&args), antigravity::TAG),
+        // Aviary sandbox harness (harness_aviary.rs; invoked as harness-aviary.sh by harness-claude.sh)
+        "harness-aviary" | "harness-aviary.sh" => (harness_aviary::run(&args), harness_aviary::TAG),
         "workspace-layer" => (workspace_layer::run(&args), workspace_layer::TAG),
         "yyc-talos" => (yyc_talos::run_cli(&args), "ERROR"),
         "retire-session" => (
