@@ -63,6 +63,7 @@ COPY --chmod=755 session-image/bin/openclaw /usr/local/bin/openclaw
 COPY --chmod=755 session-image/bin/tofu /usr/local/bin/tofu
 COPY session-image/dsh-runtime.json /opt/jarvis/dsh-runtime.json
 COPY --chmod=755 session-image/bin/dsh-runtime /usr/local/bin/dsh-runtime
+COPY --chmod=755 session-image/bin/opencode-instructions.py /usr/local/bin/opencode-instructions.py
 # Claude Code's managed settings (crossSessionInbound refuse) and the Jarvis channel's MCP config. The directory is made
 # first: a COPY --chmod=644 that creates it gives the DIRECTORY 644 too (no search bit), and then Claude Code, as user
 # claude, stops at its "Settings Error … EACCES" prompt before Remote Control comes up: every new session stuck on

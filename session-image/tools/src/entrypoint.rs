@@ -310,8 +310,8 @@ pub fn run() -> Result<ExitCode, String> {
         .collect();
     dirs.sort();
     let wd = working_dir(&ws, &dirs);
-    // Several repos: Claude Code finds CLAUDE.md, skills, settings and hooks only in the cwd and its ancestors, so the
-    // workspace gets a layer linking to every repo's own, rewritten on every start
+    // Several repos: Claude Code / Antigravity find AGENTS.md, skills, settings and hooks only in the cwd and its
+    // ancestors, so the workspace gets a layer linking to every repo's own, rewritten on every start
     if wd == ws
         && dirs.len() > 1
         && let Err(e) = crate::workspace_layer::write(&ws)
