@@ -92,6 +92,7 @@ struct Harness: Identifiable, Equatable {
     Harness(id: "opencode", title: "OpenCode · OpenRouter", sub: "Paseo app + web UI"),
     Harness(id: "openclaw", title: "claw-code · OpenClaw", sub: "Claude subscription · OpenClaw app + Control UI"),
     Harness(id: "paseo-claude", title: "Claude Code · Paseo", sub: "Claude subscription · Paseo app + web UI"),
+    Harness(id: "antigravity", title: "Antigravity CLI · Gemini", sub: "Gemini 4 Neon on Google AI Ultra · Antigravity Remote Control dashboard"),
   ]
   /// what an approval page says for a signed harness (a task line names its template)
   static func name(_ h: String) -> String {
