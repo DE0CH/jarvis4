@@ -8,8 +8,9 @@
 //!     refreshed token back to the store;
 //!   - pre-accepts the CLI's onboarding and the workspace trust prompt (settings.json trustedWorkspaces,
 //!     cache/onboarding.json, cache/nux_state.json), so a new machine boots straight into the chat;
-//!   - turns the working dir's CLAUDE.md (its `@` includes expanded) into ~/.gemini/GEMINI.md, Antigravity's
-//!     always-on global rule file, and links the workspace's skills under the CLI's global customization root;
+//!   - turns the working dir's AGENTS.md / CLAUDE.md (its `@` includes expanded) into ~/.gemini/GEMINI.md when needed
+//!     (single-repo AGENTS.md without `@` includes is loaded natively by the CLI), and links the workspace's skills
+//!     under the CLI's global customization root;
 //!   - runs `agy --remote-control` (the Antigravity Remote Control dashboard is the remote; its takeover URL is
 //!     printed in the pane) and keeps it alive;
 //!   - keeps everything Jarvis reads in the shape a Claude session has: the status shim
@@ -312,20 +313,22 @@ fn prepare_cli_state(wd: &Path) {
 
 // ------------------------------------------------------------------ rules -------------------------------------
 
-/// Claude's `@path` includes, expanded (Antigravity reads GEMINI.md/AGENTS.md and has no include syntax)
-fn expand_imports(path: &Path, depth: usize, seen: &mut Vec<PathBuf>, out: &mut String) {
+/// Claude's `@path` includes, expanded (Antigravity reads GEMINI.md/AGENTS.md and has no bare `@path` include syntax).
+/// Returns whether any `@path` include was expanded.
+fn expand_imports(path: &Path, depth: usize, seen: &mut Vec<PathBuf>, out: &mut String) -> bool {
     if depth > 4 || out.len() >= DEFAULT_RULES_BUDGET {
-        return;
+        return false;
     }
     let Ok(text) = fs::read_to_string(path) else {
-        return;
+        return false;
     };
     let abs = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if seen.contains(&abs) {
-        return;
+        return false;
     }
     seen.push(abs);
     let dir = path.parent().unwrap_or(Path::new("."));
+    let mut expanded = false;
     for line in text.lines() {
         if out.len() >= DEFAULT_RULES_BUDGET {
             break;
@@ -341,6 +344,7 @@ fn expand_imports(path: &Path, depth: usize, seen: &mut Vec<PathBuf>, out: &mut 
                 dir.join(rest)
             };
             if p.exists() {
+                expanded = true;
                 out.push_str(&format!("\n<!-- {rest} -->\n"));
                 expand_imports(&p, depth + 1, seen, out);
                 continue;
@@ -349,12 +353,30 @@ fn expand_imports(path: &Path, depth: usize, seen: &mut Vec<PathBuf>, out: &mut 
         out.push_str(line);
         out.push('\n');
     }
+    expanded
 }
 
-/// the rulebook Antigravity reads everywhere: the working dir's CLAUDE.md (or the workspace's), flattened
+fn truncate_utf8(s: &mut String, max_bytes: usize) {
+    if s.len() <= max_bytes {
+        return;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.truncate(end);
+}
+
+/// the rulebook Antigravity reads everywhere: the working dir's AGENTS.md / CLAUDE.md (or the workspace's), flattened.
+/// When `wd/AGENTS.md` exists and expanded no `@` imports (e.g. a single-repo session), Antigravity loads it natively
+/// so we don't duplicate it into ~/.gemini/GEMINI.md.
 fn write_rules(wd: &Path) {
+    let gemini_md = Path::new(HOME).join(".gemini/GEMINI.md");
+    let wd_agents = wd.join("AGENTS.md");
     let candidates = [
+        wd_agents.clone(),
         wd.join("CLAUDE.md"),
+        Path::new(HOME).join("workspace/AGENTS.md"),
         Path::new(HOME).join("workspace/CLAUDE.md"),
     ];
     let Some(src) = candidates.iter().find(|p| p.exists()) else {
@@ -362,11 +384,17 @@ fn write_rules(wd: &Path) {
     };
     let mut out = String::from("# Jarvis session rules\n");
     let mut seen = Vec::new();
-    expand_imports(src, 0, &mut seen, &mut out);
-    if out.len() > DEFAULT_RULES_BUDGET {
-        out.truncate(DEFAULT_RULES_BUDGET);
+    let expanded = expand_imports(src, 0, &mut seen, &mut out);
+    if *src == wd_agents && !expanded {
+        let _ = fs::remove_file(&gemini_md);
+        say(&format!(
+            "rules: {} (loaded natively by CLI)",
+            src.display()
+        ));
+        return;
     }
-    let _ = write_mode(&Path::new(HOME).join(".gemini/GEMINI.md"), &out, 0o600);
+    truncate_utf8(&mut out, DEFAULT_RULES_BUDGET);
+    let _ = write_mode(&gemini_md, &out, 0o600);
     say(&format!("rules: {} ({} bytes)", src.display(), out.len()));
 }
 
@@ -1283,5 +1311,26 @@ mod tests {
             slug(Path::new("/home/claude/workspace/claude-env")),
             "-home-claude-workspace-claude-env"
         );
+    }
+
+    #[test]
+    fn expand_imports_and_utf8_truncation() {
+        let dir = std::env::temp_dir().join(format!("agy-rules-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("AGENTS.md"), "top\n@sub/AGENTS.md\n").unwrap();
+        fs::write(dir.join("sub/AGENTS.md"), "rule → ok\n@lessons.md\n").unwrap();
+        fs::write(dir.join("sub/lessons.md"), "lesson\n").unwrap();
+        let mut out = String::new();
+        let mut seen = Vec::new();
+        let expanded = expand_imports(&dir.join("AGENTS.md"), 0, &mut seen, &mut out);
+        assert!(expanded);
+        assert!(out.contains("top\n"));
+        assert!(out.contains("rule → ok\n"));
+        assert!(out.contains("lesson\n"));
+        let mut utf8 = "a→b".to_string(); // '→' is 3 bytes at indices 1..4
+        truncate_utf8(&mut utf8, 2);
+        assert_eq!(utf8, "a");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

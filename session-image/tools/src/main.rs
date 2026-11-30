@@ -8,7 +8,7 @@
 //!   aviary-sandbox                  (as root) an aviary session's sandbox in aviary's own image (aviary_sandbox.rs)
 //!   session-entrypoint              the session's steps before its harness, then the harness (entrypoint.rs)
 //!   harness-antigravity             Gemini 4 Neon in Antigravity CLI (antigravity.rs)
-//!   workspace-layer                 the multi-repo workspace's CLAUDE.md, links and settings (workspace_layer.rs)
+//!   workspace-layer                 the multi-repo workspace's AGENTS.md, links and settings (workspace_layer.rs)
 //!   yyc-talos                       YYC's Talos cluster: tunnel, configs, node configs, add-ons (yyc_talos.rs)
 //! or `jarvis-tools <tool> …`. Every router call goes to `$JARVIS_URL/api/sessions/$SESSION_ID/…`: the machine's local
 //! proxy signs it with the machine key and forwards it to the router (/m/api).

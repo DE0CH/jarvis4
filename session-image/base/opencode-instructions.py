@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""CLAUDE.md @imports -> OpenCode `instructions`, for OpenCode (OpenRouter) sessions.
+"""AGENTS.md / CLAUDE.md @imports -> OpenCode `instructions`, for OpenCode (OpenRouter) sessions.
 
-OpenCode reads the working directory's CLAUDE.md as plain text: it does not expand Claude Code's
-`@path` imports. This prints `{"instructions": [...]}`: absolute paths of every file CLAUDE.md
-imports (recursively, max 5 hops like Claude Code; relative to the importing file; `@~/…` =
-home), plus the `.claude/rules/*.md` files and what they import. CLAUDE.md itself is left out —
+OpenCode reads the working directory's AGENTS.md (or CLAUDE.md) as plain text: it does not expand
+`@path` imports. This prints `{"instructions": [...]}`: absolute paths of every file the root
+rulebook imports (recursively, max 5 hops like Claude Code; relative to the importing file; `@~/…` =
+home), plus the `.claude/rules/*.md` files and what they import. The root file itself is left out —
 OpenCode already loads it. (Skills need nothing: OpenCode scans the project's .claude/skills,
 symlinks included, on its own.)
 
@@ -39,9 +39,11 @@ def imports(path):
 def main():
     wd = os.path.realpath(sys.argv[1] if len(sys.argv) > 1 else os.getcwd())
     roots = []
-    claude_md = os.path.join(wd, "CLAUDE.md")
-    if os.path.isfile(claude_md):
-        roots.append((os.path.realpath(claude_md), False))   # loaded by OpenCode itself
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        md = os.path.join(wd, name)
+        if os.path.isfile(md):
+            roots.append((os.path.realpath(md), False))   # loaded by OpenCode itself
+            break
     rules = os.path.join(wd, ".claude", "rules")
     if os.path.isdir(rules):
         for dirpath, _, files in sorted(os.walk(rules, followlinks=True)):
