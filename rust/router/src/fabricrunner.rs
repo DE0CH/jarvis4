@@ -72,7 +72,7 @@ pub const FABRIC_REGION: &str = "fra";
 
 /// what one fabric sandbox is (k8s/cluster/fabric/hermit.json sandbox.cpu and memory), whatever the session's size:
 /// hermit starts every sandbox alike
-pub const FABRIC_GUEST: &str = "1 vCPU · 3.5 GB";
+pub const FABRIC_GUEST: &str = "2 vCPU · 7 GB";
 
 pub fn uuid_text(b: &[u8]) -> String {
     let h = hex::encode(b);
