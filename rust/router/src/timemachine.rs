@@ -6,7 +6,9 @@
 //!   - the time: hermit thaws it itself at `until`, and the router sees it running again (frozen_loop);
 //!   - anything that would resume a paused session: a delivery (a message, wakeup, cron, watch, an Inbox decision's
 //!     outcome), the chat wanting a turn or an answer (hermit-jarvis resumes it), the app's Resume. Resume thaws a
-//!     frozen session (thaw), so each of these needs nothing of its own.
+//!     frozen session (thaw), so each of these needs nothing of its own;
+//!   - an optional GitHub Actions CI condition (`github: {repo, runId | sha}`): `frozen_tick` polls GitHub every 30 s
+//!     with `GITHUB_READ_TOKEN` and thaws immediately on run completion or fail-fast on the first failing run for `sha`.
 //!
 //! The machine's command waits through it all (it is frozen with the sandbox) and then reads why it came back
 //! (GET /m/api/time-machine). Wakeups and crons stay as they are; the time machine is one more way to wait.
