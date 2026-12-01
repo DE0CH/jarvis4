@@ -122,7 +122,10 @@ pub fn read_host() -> HostStatus {
         pid: i64,
         #[serde(rename = "sessionId")]
         session_id: String,
+        harness: String,
         status: String,
+        #[serde(rename = "bgTasks")]
+        bg_tasks: Option<i64>,
         #[serde(rename = "statusUpdatedAt")]
         status_at: i64,
         #[serde(rename = "startedAt")]
@@ -153,7 +156,16 @@ pub fn read_host() -> HostStatus {
         .find(|e| !e.bridge.is_empty())
         .cloned()
         .unwrap_or_else(|| es[0].clone());
-    let mut jobs = shell_jobs(h.pid);
+    let mut jobs = if let Some(n) = h.bg_tasks {
+        n.max(0)
+    } else if h.harness == "antigravity" {
+        antigravity_jobs(h.pid)
+    } else {
+        shell_jobs(h.pid)
+    };
+    if h.status == "shell" {
+        jobs = jobs.max(1);
+    }
     if let Some(w) = crate::workers::get(&h.session_id) {
         jobs = jobs.max(w.jobs.values().sum());
     }
@@ -177,6 +189,19 @@ fn shell_jobs(pid: i64) -> i64 {
         rescue_command("pgrep", &["-c", "-P", &p, "-f", "shell-snapshots"]),
         Duration::from_secs(5),
     );
+    String::from_utf8_lossy(&out).trim().parse().unwrap_or(0)
+}
+
+/// live non-zombie child processes of the Antigravity CLI process, matching status.rs's __BG__
+fn antigravity_jobs(pid: i64) -> i64 {
+    if let Some(n) = TEST_SHELL_JOBS.lock().ok().and_then(|g| *g) {
+        return n;
+    }
+    let cmd = format!(
+        "ps -o stat= --ppid {pid} 2>/dev/null | awk 'NF && $1 !~ /^Z/{{c++}} END{{print c+0}}'"
+    );
+    let (out, _) =
+        util::output_timeout(rescue_command("sh", &["-c", &cmd]), Duration::from_secs(5));
     String::from_utf8_lossy(&out).trim().parse().unwrap_or(0)
 }
 
