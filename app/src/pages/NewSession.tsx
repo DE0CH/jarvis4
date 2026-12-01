@@ -65,7 +65,7 @@ const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024
 
 // aviary first: a new session starts on it (Deyao, 2026-11-13; the router's defaultHarness)
 const HARNESSES = [
-  { value: "aviary", title: "Antigravity · aviary", sub: "Gemini 4 Neon · chat.deyaochen.com" },
+  { value: "aviary", title: "Antigravity · aviary", sub: "Gemini 4 Neon or OpenRouter · chat.deyaochen.com" },
   { value: "claude", title: "Claude Code", sub: "Claude subscription · Claude app" },
   { value: "opencode", title: "OpenCode · OpenRouter", sub: "Paseo app + web UI" },
   { value: "openclaw", title: "claw-code · OpenClaw", sub: "Claude subscription · OpenClaw app + Control UI" },

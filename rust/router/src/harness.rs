@@ -9,10 +9,11 @@
 //!               app + Control UI
 //! paseo-claude  Claude Code driven by a Paseo daemon (`paseo/<Claude model id>`), Claude subscription through
 //!               api-proxy.js (so an account switch needs no restart, accountswap.rs): the Paseo app + web UI
-//! aviary        Google Antigravity CLI (`agy`) driven by DE0CH/aviary's supervisor (`aviary/<model id>`), sharing
-//!               YYC AI's hermit-sandbox image, with Jarvis 4's own pigeon, magpie and hermit (DE0CH/aviary
-//!               jarvis/hermit/README.md); Gemini 4 Neon on Deyao's Google AI Ultra plan (`antigravity` store),
-//!               OpenRouter for titles/embeddings through aviary-gateway: the chat web app at chat.deyaochen.com
+//! aviary        Google Antigravity CLI (`agy`) or Claude Code driven by DE0CH/aviary's supervisor (`aviary/<model id>`),
+//!               sharing YYC AI's hermit-sandbox image, with Jarvis 4's own pigeon, magpie and hermit (DE0CH/aviary
+//!               jarvis/hermit/README.md); Gemini 4 Neon on Deyao's Google AI Ultra plan (`antigravity-auth` store),
+//!               or DeepSeek V4.1 Flash / GLM 5.3 (and titles/embeddings) on OpenRouter through aviary-gateway: the
+//!               chat web app at chat.deyaochen.com
 //! dsh           DeepSeek Harness (Deyao's fork DE0CH/deepseek-harness) on OpenRouter, routed only to DeepSeek's own
 //!               endpoint (`dsh/<OpenRouter slug>`; only the dated slugs have one): its web UI on the session's origin
 //! antigravity   Google Antigravity CLI (`agy`) on Deyao's Google AI Ultra plan (`antigravity/gemini-4-neon-*`): the
@@ -84,6 +85,12 @@ pub const MODEL_CATALOG: &[ModelChoice] = &[
         "aviary",
     ),
     m(
+        "aviary/deepseek/deepseek-v4.1-flash-1017",
+        "DeepSeek V4.1 Flash — $0.15 / $0.60",
+        "aviary",
+    ),
+    m("aviary/z-ai/glm-5.3", "GLM 5.3 — $1.40 / $4.40", "aviary"),
+    m(
         "dsh/deepseek/deepseek-v4-pro-0813",
         "DeepSeek V4 Pro — $0.66 / $1.98",
         "dsh",
@@ -127,7 +134,7 @@ pub const HARNESS_INFO: &[(&str, &str, &str)] = &[
     (
         "aviary",
         "Antigravity · aviary",
-        "Gemini 4 Neon on Google AI Ultra · chat.deyaochen.com",
+        "Gemini 4 Neon or OpenRouter · chat.deyaochen.com",
     ),
     (
         "dsh",

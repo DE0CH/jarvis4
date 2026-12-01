@@ -41,6 +41,12 @@ fn session_models() {
         ("paseo-claude", "claude-opus-5-5", "paseo/claude-opus-5-5"),
         ("aviary", "", "aviary/gemini-4-neon"),
         ("aviary", "aviary/gemini-4-neon", "aviary/gemini-4-neon"),
+        (
+            "aviary",
+            "aviary/deepseek/deepseek-v4.1-flash-1017",
+            "aviary/deepseek/deepseek-v4.1-flash-1017",
+        ),
+        ("aviary", "aviary/z-ai/glm-5.3", "aviary/z-ai/glm-5.3"),
     ] {
         let got = session_model(harness, input);
         assert!(
