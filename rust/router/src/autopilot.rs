@@ -142,6 +142,8 @@ pub struct PilotConfig {
     pub downgrade_lookback: TD,
     pub harness_up: TD,
     pub idle_pause_scheduled: TD,
+    pub idle_freeze_fabric: TD,
+    pub idle_freeze_fabric_scheduled: TD,
 }
 
 pub const DEFAULT_PILOT: PilotConfig = PilotConfig {
@@ -154,20 +156,51 @@ pub const DEFAULT_PILOT: PilotConfig = PilotConfig {
     downgrade_lookback: TD::minutes(15),
     harness_up: TD::minutes(4),
     idle_pause_scheduled: TD::minutes(5),
+    idle_freeze_fabric: TD::minutes(5),
+    idle_freeze_fabric_scheduled: TD::minutes(2),
 };
+
+fn is_scheduled_idle(l: &Liveness, g: Option<&Registry>) -> bool {
+    g.is_some_and(|g| g.human_section && l.scheduled_at > 0 && l.scheduled_at > g.last_human_at)
+}
 
 /// how long a plain idle session runs before the auto-pause. A session that went idle after a scheduled turn nobody
 /// is watching pauses in minutes (Deyao, 2026-11-02); after his own prompt it keeps the hour.
 pub fn idle_pause_for(l: &Liveness, g: Option<&Registry>, c: &PilotConfig) -> TD {
-    if let Some(g) = g
-        && g.human_section
-        && l.scheduled_at > 0
-        && l.scheduled_at > g.last_human_at
-        && c.idle_pause_scheduled > TD::ZERO
-    {
+    if is_scheduled_idle(l, g) && c.idle_pause_scheduled > TD::ZERO {
         return c.idle_pause_scheduled;
     }
     c.idle_pause
+}
+
+/// what idle autopilot does for a session: on `fabric` (when enabled) it freezes RAM/processes in place after minutes
+/// so hermit can evict to S3 and release idle hosts; elsewhere it pauses (5 min when a future wakeup/watch is armed
+/// or after a scheduled turn, 1 h otherwise).
+pub fn idle_action_for(
+    runner: &str,
+    l: &Liveness,
+    g: Option<&Registry>,
+    will_wake: bool,
+    c: &PilotConfig,
+) -> (&'static str, TD) {
+    let quick = is_scheduled_idle(l, g) || will_wake;
+    if runner == "fabric"
+        && crate::fabricrunner::fabric_enabled()
+        && c.idle_freeze_fabric > TD::ZERO
+    {
+        let d = if quick && c.idle_freeze_fabric_scheduled > TD::ZERO {
+            c.idle_freeze_fabric_scheduled
+        } else {
+            c.idle_freeze_fabric
+        };
+        return ("freeze", d);
+    }
+    let d = if quick && c.idle_pause_scheduled > TD::ZERO {
+        c.idle_pause_scheduled
+    } else {
+        c.idle_pause
+    };
+    ("pause", d)
 }
 
 pub const PILOT_TICK: std::time::Duration = std::time::Duration::from_secs(30);
@@ -679,9 +712,10 @@ pub fn plan_tick(
             l.idle_since = now; // a turn the router didn't see starts the hour again
             l.idle_status_at = g.status_updated_at;
         }
-        if now.sub(&l.idle_since) >= idle_pause_for(l, Some(g), c) && !operating {
+        let (action_kind, idle_limit) = idle_action_for(&s_view.runner, l, Some(g), will_wake, c);
+        if now.sub(&l.idle_since) >= idle_limit && !operating {
             out.push(PilotAction {
-                kind: "pause".into(),
+                kind: action_kind.into(),
                 session: id.clone(),
                 name,
                 ..Default::default()
@@ -909,6 +943,18 @@ impl Router {
                     return;
                 }
                 crate::logf!("[autopause] paused idle session {} ({})", a.session, a.name);
+                self.clear_live(&a.session, |l| l.idle_since = GoTime::default());
+            }
+            "freeze" => {
+                if let Err(e) = self.freeze_indefinite(&a.session) {
+                    crate::logf!("[autofreeze] {}: {e:#}", a.session);
+                    return;
+                }
+                crate::logf!(
+                    "[autofreeze] froze idle fabric session {} ({})",
+                    a.session,
+                    a.name
+                );
                 self.clear_live(&a.session, |l| l.idle_since = GoTime::default());
             }
             "destroy" => {

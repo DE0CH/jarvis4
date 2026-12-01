@@ -19,8 +19,22 @@ use jarvis_go::GoTime;
 use jarvis_nethttp::write_json;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::sync::{Arc, RwLock};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant};
+
+/// Optional GitHub CI condition that wakes a frozen session before its timer expires: either a specific workflow run
+/// ID (`runId`) or all workflow runs for a commit SHA (`sha`, waking fail-fast on the first failure or once all settle).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GithubWait {
+    /// "OWNER/REPO" (validated with `repos::parse_github_repo`).
+    pub repo: String,
+    #[serde(rename = "runId", skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<u64>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sha: String,
+}
 
 /// a frozen session's wait, and what ended its last one
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -28,6 +42,8 @@ pub struct TimeMachine {
     pub since: GoTime,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<GoTime>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub github: Option<GithubWait>,
     /// what brought it back ("the time", "a message", …); "" while frozen
     #[serde(skip_serializing_if = "String::is_empty", default)]
     pub why: String,
@@ -40,6 +56,153 @@ pub const TIME_MACHINE_MAX: Duration = Duration::from_secs(30 * 24 * 3600);
 /// a thaw may wait for a host and a restore from S3
 pub const THAW_WAIT_MAX: Duration = Duration::from_secs(20 * 60);
 pub const FROZEN_TICK_EVERY: Duration = Duration::from_secs(15);
+pub const GITHUB_POLL_EVERY: Duration = Duration::from_secs(30);
+
+/// Validate and normalize a GitHub CI wake condition.
+pub fn validate_github_wait(mut g: GithubWait) -> Result<GithubWait> {
+    let repo = crate::repos::parse_github_repo(&g.repo);
+    if repo.is_empty() {
+        return Err(anyhow!("bad GitHub repo {:?} (want OWNER/REPO)", g.repo));
+    }
+    g.repo = repo;
+    g.sha = g.sha.trim().to_ascii_lowercase();
+    let has_run = g.run_id.is_some();
+    let has_sha = !g.sha.is_empty();
+    if has_run == has_sha {
+        return Err(anyhow!("github wait needs exactly one of runId or sha"));
+    }
+    if let Some(id) = g.run_id
+        && id == 0
+    {
+        return Err(anyhow!("github runId must be > 0"));
+    }
+    if has_sha
+        && (!(7..=40).contains(&g.sha.len()) || !g.sha.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(anyhow!("bad commit sha {:?} (want 7-40 hex chars)", g.sha));
+    }
+    Ok(g)
+}
+
+/// The GitHub API path for checking `g`.
+pub fn github_wait_path(g: &GithubWait) -> String {
+    if let Some(id) = g.run_id {
+        format!("/repos/{}/actions/runs/{id}", g.repo)
+    } else {
+        format!(
+            "/repos/{}/actions/runs?head_sha={}&per_page=30",
+            g.repo, g.sha
+        )
+    }
+}
+
+fn is_failure_conclusion(c: &str) -> bool {
+    matches!(
+        c,
+        "failure" | "timed_out" | "action_required" | "startup_failure"
+    )
+}
+
+/// Evaluate a GitHub API JSON body for `wait`. Returns `Some(why)` when the frozen session should thaw immediately
+/// (completed run, fail-fast on a failing workflow run for `sha`, or all workflow runs for `sha` completed).
+pub fn eval_github_wait(wait: &GithubWait, body: &[u8]) -> Option<String> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    if let Some(id) = wait.run_id {
+        let status = v["status"].as_str()?;
+        if status != "completed" {
+            return None;
+        }
+        let conclusion = v["conclusion"].as_str().unwrap_or("done");
+        let name = v["name"].as_str().unwrap_or("workflow");
+        return Some(format!(
+            "GitHub CI {} run {} ({}) completed ({})",
+            wait.repo, id, name, conclusion
+        ));
+    }
+    let runs = v["workflow_runs"].as_array()?;
+    if runs.is_empty() {
+        return None;
+    }
+    let short_sha = &wait.sha[..wait.sha.len().min(8)];
+    // Fail-fast: wake immediately if any run on this commit already failed.
+    for r in runs {
+        if r["status"].as_str() == Some("completed")
+            && let Some(c) = r["conclusion"].as_str()
+            && is_failure_conclusion(c)
+        {
+            let name = r["name"].as_str().unwrap_or("workflow");
+            let id = r["id"].as_u64().unwrap_or(0);
+            return Some(format!(
+                "GitHub CI {} ({}) failed fast: {} #{} ({})",
+                wait.repo, short_sha, name, id, c
+            ));
+        }
+    }
+    if runs
+        .iter()
+        .all(|r| r["status"].as_str() == Some("completed"))
+    {
+        let ok = runs
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r["conclusion"].as_str(),
+                    Some("success" | "skipped" | "neutral")
+                )
+            })
+            .count();
+        return Some(format!(
+            "GitHub CI {} ({}) completed ({}/{} green)",
+            wait.repo,
+            short_sha,
+            ok,
+            runs.len()
+        ));
+    }
+    None
+}
+
+/// A GitHub API GET call `(status, body)` for CI polling (seam for tests).
+pub type GithubCallFn = fn(&str) -> Result<(u16, Vec<u8>)>;
+
+fn github_ci_call_live(path: &str) -> Result<(u16, Vec<u8>)> {
+    let url = format!("https://api.github.com{path}");
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()?;
+    let mut req = client
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "jarvis4");
+    let tok = std::env::var("GITHUB_READ_TOKEN").unwrap_or_default();
+    if !tok.is_empty() {
+        req = req.header("Authorization", format!("Bearer {tok}"));
+    }
+    let resp = req.send()?;
+    let st = resp.status().as_u16();
+    Ok((
+        st,
+        crate::util::read_limited(resp, 512 << 10).unwrap_or_default(),
+    ))
+}
+
+pub static GITHUB_CI_CALL: RwLock<GithubCallFn> = RwLock::new(github_ci_call_live);
+
+static LAST_GH_POLL: LazyLock<Mutex<HashMap<String, Instant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+pub fn clear_github_poll_cache() {
+    LAST_GH_POLL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
+fn github_call(path: &str) -> Result<(u16, Vec<u8>)> {
+    let f = *GITHUB_CI_CALL.read().unwrap_or_else(|e| e.into_inner());
+    f(path)
+}
 
 /// a call to the fabric hermit as caller magpie (the router's pair): (status, body)
 pub type HermitCallFn = fn(&str, &str, Option<&Value>) -> Result<(u16, Vec<u8>)>;
@@ -185,17 +348,38 @@ pub fn thaw_sandbox_within(conv: &str, wait_max: Duration, every: Duration) -> R
 impl Router {
     /// the session goes into the time machine for `d` (the machine's own ask)
     pub fn freeze(&self, sid: &str, d: Duration) -> Result<TimeMachine> {
+        self.freeze_with(sid, Some(d), None)
+    }
+
+    /// idle auto-freeze on the fabric: freezes with no `until` (thawed on next message, wakeup, or Resume)
+    pub fn freeze_indefinite(&self, sid: &str) -> Result<TimeMachine> {
+        self.freeze_with(sid, None, None)
+    }
+
+    /// freeze a fabric session with an optional duration and optional GitHub CI wake condition
+    pub fn freeze_with(
+        &self,
+        sid: &str,
+        d: Option<Duration>,
+        github: Option<GithubWait>,
+    ) -> Result<TimeMachine> {
         if !crate::fabricrunner::fabric_enabled() {
             return Err(anyhow!(
                 "the time machine needs the fabric, and this router has none"
             ));
         }
-        if d.is_zero() || d > TIME_MACHINE_MAX {
+        if let Some(dur) = d
+            && (dur.is_zero() || dur > TIME_MACHINE_MAX)
+        {
             return Err(anyhow!(
                 "a time between a second and {}, please",
                 jarvis_go::fmt::duration_string(TIME_MACHINE_MAX)
             ));
         }
+        let github = match github {
+            Some(g) => Some(validate_github_wait(g)?),
+            None => None,
+        };
         let (state, runner, conv) = self.st.read(|p| {
             p.sessions
                 .get(sid)
@@ -222,11 +406,15 @@ impl Router {
                 crate::flows::or_state(&state)
             ));
         }
-        let until = GoTime::now().add_std(d).utc();
+        let until = d.map(|dur| GoTime::now().add_std(dur).utc());
+        let body = match &until {
+            Some(u) => json!({"until": u.rfc3339_nano()}),
+            None => json!({}),
+        };
         let (code, b) = hermit_call(
             "POST",
             &format!("/v1/conversations/{conv}/sandbox/freeze"),
-            Some(&json!({"until": until.rfc3339_nano()})),
+            Some(&body),
         )?;
         if code / 100 != 2 {
             return Err(anyhow!(
@@ -236,7 +424,8 @@ impl Router {
         }
         let tm = TimeMachine {
             since: GoTime::now().utc(),
-            until: Some(until),
+            until,
+            github,
             ..Default::default()
         };
         self.st.do_(|p| {
@@ -247,7 +436,14 @@ impl Router {
                 s.time_machine = Some(tm.clone());
             }
         });
-        crate::logf!("[time-machine] {sid} frozen until {}", until.rfc3339());
+        LAST_GH_POLL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(sid);
+        match &tm.until {
+            Some(u) => crate::logf!("[time-machine] {sid} frozen until {}", u.rfc3339()),
+            None => crate::logf!("[time-machine] {sid} frozen (idle)"),
+        }
         Ok(tm)
     }
 
@@ -315,20 +511,25 @@ impl Router {
         crate::logf!("[time-machine] {sid} back ({why})");
     }
 
-    /// one pass of frozen_loop: each frozen session hermit runs again is back, one hermit no longer has is failed
+    /// one pass of frozen_loop: each frozen session hermit runs again is back, one hermit no longer has is failed,
+    /// and any session waiting on a GitHub CI condition thaws as soon as CI completes or fails fast.
     pub fn frozen_tick(&self) {
-        let all: Vec<(String, String)> = self.st.read(|p| {
+        let all: Vec<(String, String, Option<GithubWait>)> = self.st.read(|p| {
             p.sessions
                 .iter()
                 .filter(|(_, s)| s.state == "frozen")
                 .filter_map(|(id, s)| {
-                    s.fabric
-                        .as_ref()
-                        .map(|f| (id.clone(), f.conversation.clone()))
+                    s.fabric.as_ref().map(|f| {
+                        (
+                            id.clone(),
+                            f.conversation.clone(),
+                            s.time_machine.as_ref().and_then(|tm| tm.github.clone()),
+                        )
+                    })
                 })
                 .collect()
         });
-        for (id, conv) in all {
+        for (id, conv, gh) in all {
             let Ok(st) = hermit_sandbox_state(&conv) else {
                 continue;
             };
@@ -347,7 +548,28 @@ impl Router {
                     });
                     crate::logf!("[time-machine] {id}: its frozen sandbox is gone at the fabric");
                 }
-                _ => {}
+                _ => {
+                    if let Some(wait) = gh {
+                        let poll_now = {
+                            let mut map = LAST_GH_POLL.lock().unwrap_or_else(|e| e.into_inner());
+                            let due = map
+                                .get(&id)
+                                .is_none_or(|t| t.elapsed() >= GITHUB_POLL_EVERY);
+                            if due {
+                                map.insert(id.clone(), Instant::now());
+                            }
+                            due
+                        };
+                        if poll_now
+                            && let Ok((code, body)) = github_call(&github_wait_path(&wait))
+                            && code / 100 == 2
+                            && let Some(why) = eval_github_wait(&wait, &body)
+                            && let Err(e) = self.thaw(&id, &why)
+                        {
+                            crate::logf!("[time-machine] {id}: GitHub CI thaw failed: {e:#}");
+                        }
+                    }
+                }
             }
         }
     }
@@ -386,13 +608,19 @@ pub fn register_time_machine(reg: &mut Registrar) {
         #[derive(Deserialize)]
         struct In {
             seconds: i64,
+            #[serde(default)]
+            github: Option<GithubWait>,
         }
         let Ok(input) = serde_json::from_slice::<In>(body) else {
-            return write_json(w, 400, &json!({"error": "a body {seconds}"}));
+            return write_json(w, 400, &json!({"error": "a body {seconds, github?}"}));
         };
         let d = Duration::from_secs(u64::try_from(input.seconds).unwrap_or(0));
-        match r.freeze(&sid, d) {
-            Ok(tm) => write_json(w, 202, &json!({"frozen": true, "until": tm.until})),
+        match r.freeze_with(&sid, Some(d), input.github) {
+            Ok(tm) => write_json(
+                w,
+                202,
+                &json!({"frozen": true, "until": tm.until, "github": tm.github}),
+            ),
             Err(e) => write_json(w, 409, &json!({"error": e.to_string()})),
         }
     });
