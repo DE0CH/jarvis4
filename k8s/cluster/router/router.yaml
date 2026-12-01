@@ -32,7 +32,7 @@ spec:
       securityContext: { fsGroup: 65532 }
       containers:
         - name: router
-          image: ghcr.io/de0ch/jarvis4-router:sha-2388dfd79789@sha256:171d5c45c925a4ccfb2e3fbf004832648daa24a9cf214849a4e1b5243165df35
+          image: ghcr.io/de0ch/jarvis4-router:sha-be9f45b592b5@sha256:05e82479464542bf2de799a35a36116b702b008887e5d4b1f9178436a97f0c9c
           env:
             # the kernel's components (k8s/cluster/kernel): %s is the component's Service name
             - { name: KERNEL_URL, value: "http://%s.jarvis4-kernel.svc.cluster.local:8080" }
@@ -47,9 +47,9 @@ spec:
             # the key backups (storedocs.go): read from Jarvis 2's bucket (BACKUP_BUCKET, the read key may only read
             # there), written to Jarvis 4's own (versioned; the key adds versions only: infra/backup-read-key.py own-bucket)
             - { name: BACKUP_WRITE_BUCKET, value: jarvis4-backup-de0ch }
-            - { name: SESSION_IMAGE, value: "ghcr.io/de0ch/jarvis4-session:sha-2388dfd79789@sha256:9a73572035735238f783a25df91706035c0fdeefe1991bd2bc016ced1990473b" }
+            - { name: SESSION_IMAGE, value: "ghcr.io/de0ch/jarvis4-session:sha-be9f45b592b5@sha256:949846dd62527fd9402002ac8b0cd55d415c3b33a76c3f71ccec2a889671983d" }
             # the CI key's signature over "jarvis2-session-image <SESSION_IMAGE>" (images.yml, keys/ci.pub): the phone checks it
-            - { name: SESSION_IMAGE_SIG, value: "MEUCID9LwWV91AZbGQOKgUAD30X52sIyUbXvEnfwnPcbH/ZaAiEA9bwbtLhehFeZaUfj1rD9oOR9JnXUs0+Zspa6J10ujlc=" }
+            - { name: SESSION_IMAGE_SIG, value: "MEYCIQClLW43gZoBVmRfwT5WPDLD+yFKOZzfj/aBOMrltGhZQQIhANMGapCemevfyHCQTWecc6ydSjw7o/GSflYp4Oka0VBM" }
             # every earlier CI-pinned session image with its signature (session-image-sigs.txt here, images.yml)
             - { name: SESSION_IMAGE_SIGS_FILE, value: /sigs/session-image-sigs.txt }
             - { name: FLY_REGION, value: lhr }
@@ -89,8 +89,8 @@ spec:
             # the budget counts the fabric's image bucket (rust/router/src/awsbudget.rs; S3 Standard in its region)
             - { name: AWS_BUDGET_BUCKETS, value: "eu-central-1/jarvis4-fabric-images-795109470764" }
             - { name: FABRIC_MACHINE_ADDR, value: ":3128" }
-            - { name: FABRIC_SESSION_IMAGE, value: "ghcr.io/de0ch/jarvis4-session-fabric:sha-2388dfd79789@sha256:e6ec38cea853b21b72dcc3192252db4307cd1e908fa0f1379ce7cde3ee37c4a3" }
-            - { name: FABRIC_SESSION_IMAGE_SIG, value: "MEUCIQCuooD54SpLSIa+Cp9KdeK+bkKoQjy3I3BXAxD/GvgCkgIgVE8+Y76eepKxwvzm/X7BlvJKgIS+E6RxjcCZQHpt518=" }
+            - { name: FABRIC_SESSION_IMAGE, value: "ghcr.io/de0ch/jarvis4-session-fabric:sha-be9f45b592b5@sha256:2b22238976e37e523451abc551543ce3c1b1694e504d567d7c92a0d5a305f4ae" }
+            - { name: FABRIC_SESSION_IMAGE_SIG, value: "MEQCIDpMSlIjyRHtTyFSUrXHfUb7Txoq/1AEtyFScivF/I7aAiA4G+jfYiozaKBSYg6MS+AvHsMFoxjFQ6fiMj9Ci7ZzOQ==" }
           # SOPS-encrypted to the cluster's age key (k8s/cluster/secrets, infra/router-secrets.py --box cluster).
           # router-secrets-github stays LAST: with a key in several envFrom sources the last one wins
           envFrom: [{ secretRef: { name: router-secrets, optional: true } }, { secretRef: { name: router-secrets-backup, optional: true } }, { secretRef: { name: router-secrets-flyorgs, optional: true } }, { secretRef: { name: router-secrets-flypersonal, optional: true } }, { secretRef: { name: router-secrets-flyvolumes, optional: true } }, { secretRef: { name: router-secrets-browserbase, optional: true } }, { secretRef: { name: router-secrets-devices, optional: true } }, { secretRef: { name: router-secrets-livepush, optional: true } }, { secretRef: { name: router-secrets-runners, optional: true } }, { secretRef: { name: router-db } }, { secretRef: { name: router-secrets-objects } }, { secretRef: { name: router-seal } }, { secretRef: { name: router-secrets-aws, optional: true } }, { secretRef: { name: router-secrets-fabric, optional: true } }, { secretRef: { name: router-secrets-github, optional: true } }]
@@ -199,7 +199,7 @@ spec:
       securityContext: { fsGroup: 65532 } # wg.conf is mode 0440: readable through the group
       containers:
         - name: m-gateway
-          image: ghcr.io/de0ch/jarvis4-router:sha-2388dfd79789@sha256:171d5c45c925a4ccfb2e3fbf004832648daa24a9cf214849a4e1b5243165df35
+          image: ghcr.io/de0ch/jarvis4-router:sha-be9f45b592b5@sha256:05e82479464542bf2de799a35a36116b702b008887e5d4b1f9178436a97f0c9c
           args: [m-gateway]
           env:
             - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
