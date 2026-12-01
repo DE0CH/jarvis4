@@ -156,6 +156,8 @@ pub fn read_host() -> HostStatus {
         .find(|e| !e.bridge.is_empty())
         .cloned()
         .unwrap_or_else(|| es[0].clone());
+    // Prefer explicit `bgTasks` from the aviary status shim, then non-zombie children for `antigravity`,
+    // falling back to Claude Code's `shell-snapshots` children; `status == "shell"` always implies >= 1 job.
     let mut jobs = if let Some(n) = h.bg_tasks {
         n.max(0)
     } else if h.harness == "antigravity" {
