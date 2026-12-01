@@ -1,6 +1,6 @@
 //! Launcher for a session whose harness is `aviary` (`SESSION_HARNESS=aviary`), exec'd via `/usr/local/bin/harness-aviary.sh`
 //! (symlinked to `jarvis-tools`). Runs the session's sandbox in DE0CH/aviary's own sandbox image (`ghcr.io/de0ch/hermit-sandbox`,
-//! shared with YYC AI) behind `aviary-gateway`, restores and syncs the `antigravity` OAuth token for Gemini 4 Neon, and keeps
+//! shared with YYC AI) behind `aviary-gateway`, restores and syncs the `antigravity-auth` OAuth token for Gemini 4 Neon, and keeps
 //! Jarvis 4's status shim, transcript mirror, tunnel, first prompt, inbox and one-shot watcher running.
 
 use serde_json::{Value, json};
@@ -129,6 +129,11 @@ pub fn shim_entry(
             .unwrap_or(now)
     };
     let started_at = prev.get("startedAt").and_then(Value::as_u64).unwrap_or(now);
+    let bg_tasks = state
+        .get("backgroundTasks")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        .max(u64::from(status == "shell"));
     Some(json!({
         "pid": pid,
         "sessionId": session_id,
@@ -136,6 +141,7 @@ pub fn shim_entry(
         "nameSource": "harness",
         "harness": "aviary",
         "status": status,
+        "bgTasks": bg_tasks,
         "statusUpdatedAt": status_updated_at,
         "lastActivityMs": last_activity_ms,
         "startedAt": started_at,
@@ -596,12 +602,13 @@ fn spawn_one_shot(state_dir: PathBuf) {
                 continue;
             };
             let st = d.get("status").and_then(Value::as_str).unwrap_or("");
+            let bg = d.get("bgTasks").and_then(Value::as_u64).unwrap_or(0);
             let ts = d
                 .get("statusUpdatedAt")
                 .and_then(Value::as_u64)
                 .unwrap_or(0);
             let now = now_secs();
-            if st == "idle" && ts > sent_ms {
+            if st == "idle" && bg == 0 && ts > sent_ms {
                 if idle_since == 0 {
                     idle_since = now;
                 }
@@ -789,10 +796,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(e2["status"], "idle");
+        assert_eq!(e2["bgTasks"], 0);
         assert_eq!(e2["name"], "My Chat");
         assert_eq!(e2["statusUpdatedAt"], 2000);
         assert_eq!(e2["lastActivityMs"], 1000);
         assert_eq!(e2["startedAt"], 1000);
+
+        let e3 = shim_entry(
+            &json!({"ready": true, "status": "shell", "backgroundTasks": 3, "conversationId": "c-1"}),
+            &e2,
+            "s1",
+            "",
+            42,
+            3000,
+        )
+        .unwrap();
+        assert_eq!(e3["status"], "shell");
+        assert_eq!(e3["bgTasks"], 3);
+
+        let e4 = shim_entry(
+            &json!({"ready": true, "status": "shell", "conversationId": "c-1"}),
+            &e2,
+            "s1",
+            "",
+            42,
+            4000,
+        )
+        .unwrap();
+        assert_eq!(e4["status"], "shell");
+        assert_eq!(e4["bgTasks"], 1);
     }
 
     #[test]

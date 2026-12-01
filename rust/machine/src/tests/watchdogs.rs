@@ -154,6 +154,38 @@ fn read_host_entry() {
     assert_eq!(read_host().jobs, 2, "the hook-fed count wasn't used");
 }
 
+/// read_host for aviary: bgTasks from the shim (and status=="shell" ≥ 1) drives the stall watchdog even with zero
+/// host-namespace shell-snapshots children
+#[test]
+fn read_host_aviary_bg_tasks_and_shell_status() {
+    let e = TestEnv::new();
+    let d = e.root.join("sessions");
+    std::fs::create_dir_all(&d).unwrap();
+    *CLAUDE_SESSIONS.write().unwrap() = Some(d.clone());
+    *TEST_SHELL_JOBS.lock().unwrap() = Some(0);
+    std::fs::write(
+        d.join("aviary.json"),
+        r#"{"pid":11,"sessionId":"c-aviary","harness":"aviary","status":"shell","bgTasks":2,"statusUpdatedAt":7,"startedAt":2,"bridgeSessionId":"aviary:s1"}"#,
+    )
+    .unwrap();
+    let h = read_host();
+    assert!(
+        h.ok && h.status == "shell" && h.jobs == 2,
+        "expected aviary bgTasks=2, got {h:?}"
+    );
+    // older shim without bgTasks still reports ≥1 when status == "shell"
+    std::fs::write(
+        d.join("aviary.json"),
+        r#"{"pid":11,"sessionId":"c-aviary","harness":"aviary","status":"shell","statusUpdatedAt":8,"startedAt":2,"bridgeSessionId":"aviary:s1"}"#,
+    )
+    .unwrap();
+    let h2 = read_host();
+    assert!(
+        h2.ok && h2.status == "shell" && h2.jobs == 1,
+        "expected shell fallback jobs=1, got {h2:?}"
+    );
+}
+
 /// supervisor-normal's live sync keeps what it sent in a file, so supervisor-core's teardown sends only what changed
 #[test]
 fn live_sent_across_processes() {

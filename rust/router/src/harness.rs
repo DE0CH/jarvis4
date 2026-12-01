@@ -17,7 +17,7 @@
 //! dsh           DeepSeek Harness (Deyao's fork DE0CH/deepseek-harness) on OpenRouter, routed only to DeepSeek's own
 //!               endpoint (`dsh/<OpenRouter slug>`; only the dated slugs have one): its web UI on the session's origin
 //! antigravity   Google Antigravity CLI (`agy`) on Deyao's Google AI Ultra plan (`antigravity/gemini-4-neon-*`): the
-//!               Antigravity Remote Control dashboard is the remote; the Google login comes from the `antigravity` store
+//!               Antigravity Remote Control dashboard is the remote; the Google login comes from the `antigravity-auth` store
 //! ```
 //!
 //! The OpenCode list is Jarvis 1's curated one (every slug checked for tool calling on OpenRouter; prices are $/M

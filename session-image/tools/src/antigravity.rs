@@ -3,7 +3,7 @@
 //! What it does, in the order it happens (Deyao, 2026-11-29: "another harness option"):
 //!   - fetches the pinned `agy` build on first use (the image has no room for 281 MB: Fly's 8 GiB unpack limit),
 //!     checks its sha512, installs it as ~/.local/bin/agy;
-//!   - restores the Google login from the `antigravity` store's ANTIGRAVITY_TOKEN into
+//!   - restores the Google login from the `antigravity-auth` store's ANTIGRAVITY_TOKEN into
 //!     ~/.gemini/antigravity-cli/antigravity-oauth-token (a fresh machine has no login of its own), and writes a
 //!     refreshed token back to the store;
 //!   - pre-accepts the CLI's onboarding and the workspace trust prompt (settings.json trustedWorkspaces,
@@ -35,9 +35,9 @@ const STATE: &str = "/home/claude/.claude";
 const AGY_DATA: &str = "/home/claude/.gemini/antigravity-cli";
 const AGY_BIN: &str = "/home/claude/.local/bin/agy";
 const TMUX_SESSION: &str = "claude";
-const TOKEN_STORE: &str = "antigravity";
+const TOKEN_STORE: &str = "antigravity-auth";
 const TOKEN_KEY: &str = "ANTIGRAVITY_TOKEN";
-const TOKEN_EXPLAIN: &str = "Antigravity CLI (agy) OAuth token of Deyao's Google AI Ultra account chendeyao000@gmail.com, for the antigravity harness (Gemini 4 Neon): restored into ~/.gemini/antigravity-cli/antigravity-oauth-token at session boot, and rewritten here when the CLI rotates it.";
+const TOKEN_EXPLAIN: &str = "Antigravity CLI (agy) OAuth token of Deyao's Google AI Ultra account chendeyao000@gmail.com, for the aviary and antigravity harnesses (Gemini 4 Neon): restored into ~/.gemini/antigravity-cli/antigravity-oauth-token at session boot, and rewritten here when the CLI rotates it.";
 const DEFAULT_MODEL: &str = "gemini-4-neon-high";
 const DEFAULT_RULES_BUDGET: usize = 24_000;
 
@@ -184,7 +184,7 @@ pub(crate) fn restore_token() {
         return;
     }
     match write_mode(&path, &tok, 0o600) {
-        Ok(()) => say("login restored from the antigravity store"),
+        Ok(()) => say("login restored from the antigravity-auth store"),
         Err(e) => say(&format!("WARN the store token could not be written: {e}")),
     }
 }
@@ -228,7 +228,7 @@ pub(crate) fn sync_token() {
     match child.wait_with_output() {
         Ok(o) if o.status.success() => {
             let _ = write_mode(&stamp, &mark, 0o600);
-            say("the CLI's token was written back to the antigravity store");
+            say("the CLI's token was written back to the antigravity-auth store");
         }
         Ok(o) => say(&format!(
             "WARN jarvis put-key failed ({}): {}",
