@@ -327,13 +327,14 @@ fn github_ci_wait_validation_and_evaluation() {
         "{why}"
     );
 
+    let full_sha = "ABC1234DEF56789012345678901234567890ABCD";
     let sha = validate_github_wait(GithubWait {
         repo: "DE0CH/jarvis4".into(),
         run_id: None,
-        sha: "ABC1234DEF".into(),
+        sha: full_sha.into(),
     })
     .unwrap_or_else(|e| panic!("{e:#}"));
-    assert_eq!(sha.sha, "abc1234def");
+    assert_eq!(sha.sha, full_sha.to_ascii_lowercase());
     assert_eq!(
         eval_github_wait(&sha, br#"{"workflow_runs":[]}"#),
         None,

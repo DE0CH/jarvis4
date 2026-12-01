@@ -97,8 +97,10 @@ pub fn parse_args(args: &[String]) -> Result<ParsedArgs, String> {
             .rsplit_once(':')
             .ok_or_else(|| format!("bad --until-gh-sha {spec:?} (want OWNER/REPO:SHA)"))?;
         let sha = sha.trim();
-        if !(7..=40).contains(&sha.len()) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(format!("bad commit sha in --until-gh-sha {spec:?}"));
+        if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!(
+                "bad commit sha in --until-gh-sha {spec:?} (want full 40-char hex SHA, e.g. $(git rev-parse HEAD))"
+            ));
         }
         if !repo.contains('/') || repo.starts_with('/') || repo.ends_with('/') {
             return Err(format!(
@@ -219,11 +221,17 @@ mod tests {
             Some(json!({"repo": "DE0CH/aviary", "runId": 46590125347u64}))
         );
 
-        let c = parse_args(&s(&["--until-gh-sha", "DE0CH/jarvis4:abc1234def", "1h"])).unwrap();
+        let full_sha = "abc1234def56789012345678901234567890abcd";
+        let c = parse_args(&s(&[
+            "--until-gh-sha",
+            &format!("DE0CH/jarvis4:{full_sha}"),
+            "1h",
+        ]))
+        .unwrap();
         assert_eq!(c.secs, 3600);
         assert_eq!(
             c.github,
-            Some(json!({"repo": "DE0CH/jarvis4", "sha": "abc1234def"}))
+            Some(json!({"repo": "DE0CH/jarvis4", "sha": full_sha}))
         );
 
         assert!(
@@ -232,11 +240,12 @@ mod tests {
                 "--until-gh-run",
                 "bad",
                 "--until-gh-sha",
-                "DE0CH/a:1234567"
+                &format!("DE0CH/a:{full_sha}")
             ]))
             .is_err()
         );
         assert!(parse_args(&s(&["1h", "--until-gh-run", "DE0CH/aviary:0"])).is_err());
+        assert!(parse_args(&s(&["1h", "--until-gh-sha", "DE0CH/aviary:abc1234"])).is_err());
         assert!(parse_args(&s(&["1h", "--until-gh-sha", "DE0CH/aviary:nothex!"])).is_err());
     }
 

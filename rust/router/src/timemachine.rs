@@ -76,10 +76,11 @@ pub fn validate_github_wait(mut g: GithubWait) -> Result<GithubWait> {
     {
         return Err(anyhow!("github runId must be > 0"));
     }
-    if has_sha
-        && (!(7..=40).contains(&g.sha.len()) || !g.sha.bytes().all(|b| b.is_ascii_hexdigit()))
-    {
-        return Err(anyhow!("bad commit sha {:?} (want 7-40 hex chars)", g.sha));
+    if has_sha && (g.sha.len() != 40 || !g.sha.bytes().all(|b| b.is_ascii_hexdigit())) {
+        return Err(anyhow!(
+            "bad commit sha {:?} (GitHub head_sha requires a full 40-char hex SHA)",
+            g.sha
+        ));
     }
     Ok(g)
 }
