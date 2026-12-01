@@ -7,7 +7,7 @@
   "prompt": { "instructions": "/etc/hermit/config/system-prompt.md", "rules": "/etc/hermit/config/sandbox-rules.md",
               "title": "/etc/hermit/config/title-system.md" },
   "sandbox": {
-    "image": "ghcr.io/de0ch/jarvis4-session-fabric:sha-00fecdb7f0ab@sha256:1833df9666b616545e883378feed7a84c7d46c1236d9b2746da8cc15a65278e6",
+    "image": "ghcr.io/de0ch/jarvis4-session-fabric:sha-25a28997a1a6@sha256:d292253fcafd587deb884e921328bd2017145ee6d09d20f99f059c688ab8ae3e",
     "cpu": 1, "memory": "3.5Gi", "pids": 32768, "openFiles": 65536,
     "maxActive": 10, "idleMinutes": 525600, "maxLifetimeHours": 8760, "lifetimeGraceMinutes": 60, "silenceSeconds": 31536000,
     "capacityWaitSeconds": 300, "hostWaitSeconds": 600, "supervisorWaitSeconds": 3600, "startDeadlineSeconds": 4200,
@@ -27,7 +27,7 @@
     "directEgress": true,
     "freeze": { "bucket": "jarvis4-fabric-images-795109470764" },
     "gateway": { "name": "jarvis4-fabric-gw", "url": "https://10.204.0.1:7443", "endpoint": "[2a01:4f8:c013:c93e::1]:51821" },
-    "sandboxd": "aviary-63de305cde66",
+    "sandboxd": "aviary-979bd0183769",
     "runsc": "precopy-20261102.1",
     "cpuFeatures": "3dnowprefetch,abm,adx,aes,apic,avx,avx2,bmi1,bmi2,clflush,clwb,cmov,cx16,cx8,de,f16c,fma,fpu,fsgsbase,fxsr,ht,hypervisor,lahf_lm,lm,mca,mce,mmx,movbe,msr,mtrr,nx,osxsave,pae,pat,pclmulqdq,pdpe1gb,pge,pni,popcnt,pse,pse36,rdrand,rdseed,rdtscp,sep,smap,smep,sse,sse2,sse4_1,sse4_2,ssse3,syscall,tsc,vme,x2apic,xgetbv1,xsave,xsavec,xsaveopt",
     "cpuOvercommit": 1, "spareSlots": 0, "minAvailableMemory": "256Mi",
