@@ -295,3 +295,185 @@ fn new_session_offers_the_fabric_with_a_hermit() {
     let _f = FakeHermit::install("ready");
     assert!(offered(), "not offered with a fabric hermit");
 }
+
+#[test]
+fn github_ci_wait_validation_and_evaluation() {
+    use crate::timemachine::{
+        GithubWait, eval_github_wait, github_wait_path, validate_github_wait,
+    };
+
+    let run = validate_github_wait(GithubWait {
+        repo: "DE0CH/aviary".into(),
+        run_id: Some(42),
+        sha: String::new(),
+    })
+    .unwrap_or_else(|e| panic!("{e:#}"));
+    assert_eq!(
+        github_wait_path(&run),
+        "/repos/DE0CH/aviary/actions/runs/42"
+    );
+    assert_eq!(
+        eval_github_wait(&run, br#"{"status":"in_progress","name":"ci"}"#),
+        None
+    );
+    let Some(why) = eval_github_wait(
+        &run,
+        br#"{"status":"completed","conclusion":"success","name":"ci"}"#,
+    ) else {
+        panic!("expected completed run to wake");
+    };
+    assert!(
+        why.contains("DE0CH/aviary") && why.contains("42") && why.contains("success"),
+        "{why}"
+    );
+
+    let full_sha = "ABC1234DEF56789012345678901234567890ABCD";
+    let sha = validate_github_wait(GithubWait {
+        repo: "DE0CH/jarvis4".into(),
+        run_id: None,
+        sha: full_sha.into(),
+    })
+    .unwrap_or_else(|e| panic!("{e:#}"));
+    assert_eq!(sha.sha, full_sha.to_ascii_lowercase());
+    assert_eq!(
+        eval_github_wait(&sha, br#"{"workflow_runs":[]}"#),
+        None,
+        "no runs yet"
+    );
+    // Fail-fast even when another run is still in progress
+    let Some(fail) = eval_github_wait(
+        &sha,
+        br#"{"workflow_runs":[
+            {"id":1,"name":"ci","status":"completed","conclusion":"failure"},
+            {"id":2,"name":"deploy","status":"in_progress","conclusion":null}
+        ]}"#,
+    ) else {
+        panic!("expected fail-fast wake");
+    };
+    assert!(
+        fail.contains("failed fast") && fail.contains("ci"),
+        "{fail}"
+    );
+    // Wait until all complete when none failed
+    assert_eq!(
+        eval_github_wait(
+            &sha,
+            br#"{"workflow_runs":[
+                {"id":1,"name":"ci","status":"completed","conclusion":"success"},
+                {"id":2,"name":"deploy","status":"in_progress","conclusion":null}
+            ]}"#
+        ),
+        None
+    );
+    let Some(ok) = eval_github_wait(
+        &sha,
+        br#"{"workflow_runs":[
+            {"id":1,"name":"ci","status":"completed","conclusion":"success"},
+            {"id":2,"name":"deploy","status":"completed","conclusion":"skipped"}
+        ]}"#,
+    ) else {
+        panic!("expected all-completed wake");
+    };
+    assert!(ok.contains("2/2 green"), "{ok}");
+
+    // Bad inputs rejected
+    assert!(
+        validate_github_wait(GithubWait {
+            repo: "not-a-repo".into(),
+            run_id: Some(1),
+            sha: String::new(),
+        })
+        .is_err()
+    );
+    assert!(
+        validate_github_wait(GithubWait {
+            repo: "DE0CH/aviary".into(),
+            run_id: Some(1),
+            sha: "abcdef1".into(),
+        })
+        .is_err()
+    );
+    assert!(
+        validate_github_wait(GithubWait {
+            repo: "DE0CH/aviary".into(),
+            run_id: None,
+            sha: "xyz!".into(),
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn time_machine_thaws_when_github_ci_completes() {
+    use crate::timemachine::{GITHUB_CI_CALL, clear_github_poll_cache};
+    static GH_REPLY: Mutex<String> = Mutex::new(String::new());
+    fn fake_gh(_path: &str) -> anyhow::Result<(u16, Vec<u8>)> {
+        let s = GH_REPLY.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        Ok((200, s.into_bytes()))
+    }
+
+    let _s = serial();
+    let f = FakeHermit::install("ready");
+    let prev = *GITHUB_CI_CALL.read().unwrap_or_else(|e| e.into_inner());
+    *GITHUB_CI_CALL.write().unwrap_or_else(|e| e.into_inner()) = fake_gh;
+
+    let r = new_test_router();
+    fabric_session(&r, "sGH", "x09");
+    let m = new_test_machine(&r, "x09");
+    let h = r.machine_handler();
+
+    let (code, out) = m.do_(
+        &h,
+        "POST",
+        "/m/api/time-machine",
+        r#"{"seconds": 7200, "github": {"repo": "DE0CH/aviary", "runId": 99}}"#,
+    );
+    assert!(code == 202 && out["frozen"] == true, "{code} {out}");
+
+    // Still in progress -> remains frozen
+    *GH_REPLY.lock().unwrap_or_else(|e| e.into_inner()) =
+        r#"{"status":"in_progress","name":"ci"}"#.into();
+    r.frozen_tick();
+    assert_eq!(r.session_state("sGH").0, "frozen");
+
+    // Completed -> thaws immediately with CI reason
+    clear_github_poll_cache();
+    *GH_REPLY.lock().unwrap_or_else(|e| e.into_inner()) =
+        r#"{"status":"completed","conclusion":"success","name":"ci"}"#.into();
+    r.frozen_tick();
+    assert_eq!(r.session_state("sGH").0, "started");
+    assert!(f.saw("POST /v1/conversations/c-sGH/sandbox/thaw"));
+    let (_, out) = m.do_(&h, "GET", "/m/api/time-machine", "");
+    assert!(
+        out["frozen"] == false
+            && out["why"]
+                .as_str()
+                .is_some_and(|w| w.contains("DE0CH/aviary")
+                    && w.contains("99")
+                    && w.contains("success")),
+        "{out}"
+    );
+
+    *GITHUB_CI_CALL.write().unwrap_or_else(|e| e.into_inner()) = prev;
+}
+
+#[test]
+fn idle_autopilot_freezes_fabric_and_spot_budget_rates() {
+    use crate::autopilot::{DEFAULT_PILOT, Liveness, idle_action_for};
+    use crate::awsbudget::{AWS_FABRIC_REGION, aws_instance_rate, aws_instance_rate_for};
+
+    let _s = serial();
+    let _f = FakeHermit::install("ready");
+    let l = Liveness::default();
+    let (act, dur) = idle_action_for("fabric", &l, None, false, &DEFAULT_PILOT);
+    assert_eq!(act, "freeze");
+    assert_eq!(dur, DEFAULT_PILOT.idle_freeze_fabric);
+
+    let (act_w, dur_w) = idle_action_for("aws", &l, None, true, &DEFAULT_PILOT);
+    assert_eq!(act_w, "pause");
+    assert_eq!(dur_w, DEFAULT_PILOT.idle_pause_scheduled);
+
+    let (od, ok1) = aws_instance_rate(AWS_FABRIC_REGION, "m7i.xlarge");
+    let (sp, ok2) = aws_instance_rate_for(AWS_FABRIC_REGION, "m7i.xlarge", true);
+    assert!(ok1 && ok2 && sp < od * 0.5, "spot={sp} od={od}");
+}

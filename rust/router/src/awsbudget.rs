@@ -136,6 +136,25 @@ pub fn aws_storage_rate(region: &str) -> (f64, f64) {
 
 // ---- what AWS lists ------------------------------------------------------------------------------------------
 
+/// USD/h estimate for Spot instances (conservative upper bound over observed Spot history; Cost Explorer reconciles
+/// exact billed spend every 6 h).
+const AWS_SPOT_RATES: &[(&str, &[(&str, f64)])] = &[(AWS_FABRIC_REGION, &[("m7i.xlarge", 0.105)])];
+
+pub fn aws_instance_rate_for(region: &str, typ: &str, spot: bool) -> (f64, bool) {
+    if spot {
+        for (r, m) in AWS_SPOT_RATES {
+            if *r == region
+                && let Some((_, p)) = m.iter().find(|(t, _)| *t == typ)
+            {
+                return (*p, true);
+            }
+        }
+        let (od, known) = aws_instance_rate(region, typ);
+        return (od * 0.45, known);
+    }
+    aws_instance_rate(region, typ)
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct AwsInstance {
     pub id: String,
@@ -147,6 +166,8 @@ pub struct AwsInstance {
     pub source: String,
     /// the tag jarvis4_owner (awsowner.rs)
     pub owner: String,
+    /// true when EC2 reports `instanceLifecycle == "spot"`
+    pub spot: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -223,7 +244,7 @@ pub fn aws_burn_rate(inv: &AwsInventory) -> AwsBurn {
         if i.state != "running" {
             continue; // pending is not billed yet; stopped instances bill only their volumes
         }
-        let (p, known) = aws_instance_rate(&i.region, &i.type_);
+        let (p, known) = aws_instance_rate_for(&i.region, &i.type_, i.spot);
         if !known {
             b.unknown_types.push(format!("{}/{}", i.region, i.type_));
         }
@@ -562,6 +583,8 @@ impl AwsCostApi {
             state: State,
             #[serde(rename = "ipAddress")]
             ip: String,
+            #[serde(rename = "instanceLifecycle")]
+            lifecycle: String,
             #[serde(rename = "tagSet")]
             tags: Items<Ec2Tag>,
         }
@@ -593,6 +616,7 @@ impl AwsCostApi {
                             type_: i.type_,
                             state: i.state.name,
                             public_ip: i.ip,
+                            spot: i.lifecycle == "spot",
                             ..Default::default()
                         };
                         for t in i.tags.item {
