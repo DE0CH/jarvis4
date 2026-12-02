@@ -66,7 +66,7 @@ private struct RecordRow: View {
       }
       if let last = r.last {
         VStack(alignment: .leading, spacing: 1) {
-          Text(last.role == "user" ? "You" : "Claude").font(.caption.bold()).foregroundStyle(.secondary)
+          Text(last.role == "user" ? "You" : "Assistant").font(.caption.bold()).foregroundStyle(.secondary)
           Text(last.text).font(.subheadline).lineLimit(3)
         }
       }

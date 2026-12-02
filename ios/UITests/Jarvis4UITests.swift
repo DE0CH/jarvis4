@@ -57,7 +57,7 @@ final class Jarvis4UITests: JarvisUITestCase {
   func webSessionWithImage() {
     let (up, _) = routerRaw("POST", "api/uploads", body: Self.testPNG, headers: ["x-upload-id": "ci-web-\(tag)", "x-upload-name": "web.png"])
     XCTAssertEqual(up, 200, "[\(tag)] the web page's upload")
-    let req: [String: Any] = ["requestId": "ci-web-\(tag)", "label": "web image", "prompt": "what is in this image?", "stores": ["default"], "harness": "claude",
+    let req: [String: Any] = ["requestId": "ci-web-\(tag)", "label": "web image", "prompt": "what is in this image?", "stores": ["default"], "harness": "antigravity",
                               "permissionMode": "bypass", "attachments": ["uploadId": "ci-web-\(tag)", "files": [["name": "web.png"]]]]
     let (made, out) = routerRaw("POST", "api/sessions", body: try? JSONSerialization.data(withJSONObject: req), headers: ["Content-Type": "application/json"])
     XCTAssertEqual(made, 200, "[\(tag)] the web page's session request: \(String(decoding: out, as: UTF8.self))")
@@ -281,7 +281,7 @@ final class Jarvis4UITests: JarvisUITestCase {
 
     // ---- New session: one page; Start signs and opens the locked harness store under one Face ID (and an image from
     // Photos: Start uploads it and checks the signed config names its sha256 + size)
-    XCTAssertEqual(coreStores().first { ($0["name"] as? String) == "claude-login" }?["unlocked"] as? Bool, false, "[\(tag)] the harness store starts locked")
+    XCTAssertEqual(coreStores().first { ($0["name"] as? String) == "antigravity-auth" }?["unlocked"] as? Bool, false, "[\(tag)] the harness store starts locked")
     tab("Sessions")
     guard wait(el("newBtn"), 10, "list again") else { return }
     el("newBtn").tap()
@@ -292,12 +292,12 @@ final class Jarvis4UITests: JarvisUITestCase {
 
     XCTAssertTrue(el("secure-store-default").exists, "[\(tag)] default offered")
     XCTAssertFalse(el("secure-store-core").exists, "[\(tag)] the core store is not offered")
-    XCTAssertFalse(el("secure-store-claude-login").exists, "[\(tag)] the harness's own store is not offered as a pick")
-    XCTAssertTrue(scrolledTo(el("ns-harness-store-claude-login")), "[\(tag)] …but listed as what the harness brings")
+    XCTAssertFalse(el("secure-store-antigravity-auth").exists, "[\(tag)] the harness's own store is not offered as a pick")
+    XCTAssertTrue(scrolledTo(el("ns-harness-store-antigravity-auth")), "[\(tag)] …but listed as what the harness brings")
     XCTAssertTrue(scrolledTo(el("ns-permission-mode")) && said(el("ns-permission-mode")).contains("bypass"), "[\(tag)] the page shows bypass, the only start mode (no picker)")
     XCTAssertFalse(el("secure-mode-auto").exists, "[\(tag)] no permission-mode picker")
     let unlocks = el("ns-unlocks")
-    XCTAssertTrue(scrolledTo(unlocks) && said(unlocks).contains("claude-login"), "[\(tag)] Start says it unlocks the locked harness store")
+    XCTAssertTrue(scrolledTo(unlocks) && said(unlocks).contains("antigravity-auth"), "[\(tag)] Start says it unlocks the locked harness store")
     scrolledUpTo(el("ns-title"))
     focusAndType(el("ns-title"), "ci session")
     let image = attachImage()
@@ -313,8 +313,8 @@ final class Jarvis4UITests: JarvisUITestCase {
       if el("secure-error").exists { note("create-error", el("secure-error").label) }
       return
     }
-    XCTAssertTrue(coreUnlocked().contains { ($0["store"] as? String) == "claude-login" }
-                  || coreStores().first { ($0["name"] as? String) == "claude-login" }?["unlocked"] as? Bool == true,
+    XCTAssertTrue(coreUnlocked().contains { ($0["store"] as? String) == "antigravity-auth" }
+                  || coreStores().first { ($0["name"] as? String) == "antigravity-auth" }?["unlocked"] as? Bool == true,
                   "[\(tag)] one Start opened the locked harness store")
     let sid = String(row.identifier.dropFirst("srow-".count))
     note("session", sid)

@@ -43,7 +43,7 @@ struct InboxView: View {
       }
       .overlay {
         if model.inboxCount == 0 {
-          ContentUnavailableView("Nothing waiting for you", systemImage: "tray", description: Text("Requests from sessions, the web page and Claude show up here."))
+          ContentUnavailableView("Nothing waiting for you", systemImage: "tray", description: Text("Requests from sessions and the web page show up here."))
             .accessibilityIdentifier("inbox-empty")
         }
       }

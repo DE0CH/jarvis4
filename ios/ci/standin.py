@@ -88,7 +88,7 @@ def seed(d):
     core = ("core", {"FLY_API_TOKEN": "ci-dummy"}, True)
     default = ("default", {"GITHUB_TOKEN": "ci-dummy", "OTHER": "x"}, False)
     bucket("jarvis2-backup-ci", [core, default, ("gmail", {"GMAIL_TOKEN": "ci-dummy"}, True),
-                                 ("claude-login", {"CLAUDE_CODE_OAUTH_TOKEN": "ci-dummy"}, False),
+                                 ("antigravity-auth", {"ANTIGRAVITY_TOKEN": "ci-dummy"}, False),
                                  ("marked", {"M": "1"}, False),
                                  ("github-deploy-keys", {"GITHUB_DEPLOY_KEYS_TOKEN": "ci-dummy"}, True)], markers=["marked"])
     bucket("jarvis2-backup-tampered", [core, default], bad=["default"])

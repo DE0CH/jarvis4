@@ -16,9 +16,6 @@ struct TaskEditView: View {
   @State private var started = false
   @State private var busy = false
   @State private var error: String?
-  /// a prompt template runs claude -p on a Claude account (rust/router/src/claudeaccounts.rs): the default pre-picked, fixed
-  @State private var accounts: [JSON] = []
-  @State private var account = ""
 
   private var inst: TaskInstance? { instanceId.flatMap { id in model.tasks.instances.first { $0.id == id } } }
   private var t: TaskTemplate? { model.tasks.templates.first { $0.name == (inst?.template ?? template) } }
@@ -41,19 +38,6 @@ struct TaskEditView: View {
             }
           }
         }
-        if t.hasPrompt && inst == nil && !accounts.isEmpty {
-          Section {
-            ForEach(accounts, id: \.self) { a in
-              let store = a["store"].string ?? ""
-              CheckRow(on: account == store, id: "te-account-\(store)", action: { account = store }) {
-                VStack(alignment: .leading) {
-                  Text(store + (a["default"].bool == true ? " (default)" : ""))
-                  Text(a["email"].text ?? "not signed in").font(.footnote).foregroundStyle(Color.secondary)
-                }
-              }
-            }
-          } header: { Text("Claude account") } footer: { Text("Fixed once approved.") }
-        }
         Section {
           LabeledContent("Template stores") { Text(t.stores.isEmpty ? "None" : t.stores.joined(separator: "\n")).font(.footnote.monospaced()).multilineTextAlignment(.trailing) }
           if let error { ErrorRow(text: error, id: "te-err") }
@@ -68,7 +52,7 @@ struct TaskEditView: View {
           Button(busy ? "Saving…" : (inst == nil ? "Make task" : "Save")) { Task { await save(t) } }.disabled(busy).accessibilityIdentifier("te-save")
         }
       }
-      .task { start(t); await loadAccounts(t) }
+      .task { start(t) }
     } else {
       ContentUnavailableView(instanceId != nil && inst == nil ? "This task no longer exists" : "Template “\(template ?? "")” is not in tasks/", systemImage: "checklist")
     }
@@ -126,11 +110,6 @@ struct TaskEditView: View {
       }
     }
   }
-  private func loadAccounts(_ t: TaskTemplate) async {
-    guard t.hasPrompt, inst == nil, let l = try? await RouterClient.shared.get("api/claude-accounts") else { return }
-    accounts = l["accounts"].array
-    if account.isEmpty { account = l["default"].string ?? "" }
-  }
   private func save(_ t: TaskTemplate) async {
     error = nil
     let n = name.trimmingCharacters(in: .whitespaces)
@@ -151,8 +130,7 @@ struct TaskEditView: View {
         await model.loadTasks()
         if !path.isEmpty { path.removeLast() }
       } else {
-        var body: [String: Any] = ["template": t.name, "name": n, "params": params]
-        if t.hasPrompt && !account.isEmpty { body["account"] = account }
+        let body: [String: Any] = ["template": t.name, "name": n, "params": params]
         let r = try await RouterClient.shared.call("POST", "api/tasks/instances", body)
         await model.loadTasks()
         model.say("Made “\(n)”: the iPhone approves it once.")

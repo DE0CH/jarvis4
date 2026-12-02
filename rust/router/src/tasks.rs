@@ -1151,11 +1151,6 @@ impl Router {
         if !valid_size(&size) {
             return Err(bad("size must be small, medium or large"));
         }
-        // claude -p runs on a Claude account
-        let account = self
-            .accounts()
-            .resolve(&i.account, !t.prompt.is_empty())
-            .map_err(|e| bad(format!("{e:#}")))?;
         let mut inst = TaskInstance {
             id: crate::util::rand_id()[..8].to_string(),
             template: t.name.clone(),
@@ -1164,7 +1159,6 @@ impl Router {
             content: line_content(&t, &params),
             params,
             size,
-            account,
             created_at: GoTime::now().utc(),
             ..Default::default()
         };

@@ -603,16 +603,12 @@ fn jarvis_own_messages_go_straight_into_a_sensitive_session() {
 #[test]
 fn only_an_upward_peer_message_into_a_sensitive_session_is_held() {
     let m = new_msg_rig("mmsg11", true, preview_ok());
-    let eq = m.send_peer("sequal", Some(vec!["claude", "default"]), "same stores");
+    let eq = m.send_peer("sequal", Some(vec!["default"]), "same stores");
     assert!(
         eq["direction"] == "equal" && eq["waiting"] == "inbox",
         "{eq}"
     );
-    let down = m.send_peer(
-        "sdown",
-        Some(vec!["claude", "default", "infra"]),
-        "more stores",
-    );
+    let down = m.send_peer("sdown", Some(vec!["default", "infra"]), "more stores");
     assert!(
         down["direction"] == "downward" && down["waiting"] == "inbox",
         "{down}"

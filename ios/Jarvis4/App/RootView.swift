@@ -18,7 +18,6 @@ struct RootView: View {
     .fullScreenCover(isPresented: $model.showNextSetup) { SetupView(next: true) }
     .fullScreenCover(isPresented: $model.showKernelSetup) { KernelFirstLaunch() }
     .sheet(item: $model.secure, onDismiss: model.secureDismissed) { req in ReviewSheet(request: req) }
-    .sheet(item: $model.accountSwitch) { a in SwitchAccountView(sessionId: a.id) }
     .alert(model.question?.title ?? "", isPresented: Binding(get: { model.question != nil }, set: { if !$0 { model.question = nil } }), presenting: model.question) { q in
       QuestionActions(question: q)
     } message: { q in

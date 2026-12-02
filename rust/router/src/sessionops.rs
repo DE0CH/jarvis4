@@ -578,7 +578,7 @@ impl Router {
         let title = self.st.do_(|d| crate::inbox::inbox_session_name(d, id));
         // says what asked and for what: the caller is named from its credential (callerText), this names the session
         let why = format!(
-            "Switch session “{title}” ({id}) to {mode} permission mode: Claude relaunches in it at once. Raising it to bypass needs this fresh 10-minute terminal grant; the switch runs as soon as it is signed."
+            "Switch session “{title}” ({id}) to {mode} permission mode: the agent relaunches in it at once. Raising it to bypass needs this fresh 10-minute terminal grant; the switch runs as soon as it is signed."
         );
         let via = o.via_call.clone();
         let (q, dup) = self.file_request(
@@ -783,8 +783,42 @@ impl Router {
         )
     }
 
-    /// "continue" into the restarted session once its new machine's harness is up and idle (the canned delivery the
-    /// account switch uses). A harness that doesn't come up in time leaves a note on the job: the restart itself is
+    pub fn live_reg(&self, id: &str, machine: &str) -> (Option<crate::registry::Registry>, bool) {
+        self.st.do_(|d| match d.sessions.get(id) {
+            Some(s) if s.machine_id == machine && s.state == "started" => {
+                (s.live.as_ref().and_then(|l| l.reg.clone()), true)
+            }
+            _ => (None, false),
+        })
+    }
+
+    /// polls the machine's status until cond holds; an error when the machine stopped being the session's
+    pub fn wait_reg(
+        &self,
+        id: &str,
+        machine: &str,
+        d: Duration,
+        cond: impl Fn(&crate::registry::Registry) -> bool,
+    ) -> Result<crate::registry::Registry> {
+        let end = Instant::now() + d;
+        loop {
+            let (g, ok) = self.live_reg(id, machine);
+            if !ok {
+                return Err(anyhow!("the session's machine went away"));
+            }
+            if let Some(g) = &g
+                && cond(g)
+            {
+                return Ok(g.clone());
+            }
+            if Instant::now() > end {
+                return Err(anyhow!("timed out waiting for the session's harness"));
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    }
+
+    /// "continue" into the restarted session once its new machine's harness is up and idle. A harness that doesn't come up in time leaves a note on the job: the restart itself is
     /// done.
     fn continue_after_restart(self: &Arc<Self>, j: &WakeJob, id: &str) {
         let machine = self.st.do_(|d| {
@@ -794,7 +828,7 @@ impl Router {
                 .unwrap_or_default()
         });
         self.ops.phase(j, "delivering continue", None);
-        let wait = crate::accountswap::swap_up_wait();
+        let wait = Duration::from_secs(120);
         if let Err(e) = self.wait_reg(id, &machine, wait, |g| g.status == "idle") {
             let w = jarvis_go::fmt::duration_string(wait);
             self.ops.note(j, &format!("the restarted session's harness didn't come up idle within {w}: its cut-off turn was not continued"));
@@ -957,7 +991,6 @@ pub fn register_session_ops(reg: &mut Registrar) {
             Ok(out) => write_json(w, 202, &out),
         }
     });
-    crate::accountswap::register_account_switch(reg); // accountswap.rs
     crate::uploads::register_uploads(reg); // uploads.rs
     crate::repos::register_repos(reg); // repos.rs: repo list, GitHub picker, usage
 }

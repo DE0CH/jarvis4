@@ -33,9 +33,8 @@ function Banners() {
       {!!st.loadError && <Callout color="red" mb={3}>{"Can't reach the router: " + st.loadError}</Callout>}
       {!!trust && <Callout color="amber" mb={3} id={st.kernel ? "banner-kernel" : "banner-core"}>{trust}</Callout>}
       {dead.length > 0 && <Callout color="red" mb={3} id="banner-creds">
-        <P size={2} weight="bold" color="red">Claude login failed</P>
+        <P size={2} weight="bold" color="red">Agent login failed</P>
         <Rows><Row label="Sessions"><BadgeList color="red" items={dead.map(sessionTitle)} /></Row></Rows>
-        <P size={1} color="red">If this stays: Settings → Claude account → Re-login.</P>
       </Callout>}
       {b?.capped || b?.warned ? <Callout color={b.capped ? "red" : "amber"} mb={3} id="banner-budget">
         <P size={2} weight="bold" color={b.capped ? "red" : "amber"}>{b.capped ? "Spend cap reached (Fly + AWS)" : "Spend warning (Fly + AWS)"}</P>

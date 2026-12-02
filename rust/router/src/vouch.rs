@@ -422,9 +422,6 @@ impl Router {
             content: s.content.clone().unwrap_or_default(),
             ..Default::default()
         };
-        if std::env::var("SIGN_CLAUDE_ACCOUNT").is_ok_and(|v| v == "1") {
-            c.claude_account = s.claude_account.clone();
-        }
         if let Some(l) = &s.live {
             c.one_shot = l.one_shot;
         }
@@ -700,7 +697,10 @@ impl Router {
             if out.ok {
                 if scheduled_kind(&d.kind) {
                     // autopilot.rs: idle after this turn pauses in minutes, not the hour
-                    let now = crate::claudelogin::unix_ms();
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as i64)
+                        .unwrap_or(0);
                     self.st.do_(|p| {
                         if let Some(s) = p.sessions.get_mut(sid) {
                             s.live.get_or_insert_with(Default::default).scheduled_at = now;

@@ -3,21 +3,16 @@
 //! machine), the model is not (SESSION_MODEL in the machine env, read by the harness script):
 //!
 //! ```text
-//! claude        Claude Code on the Claude subscription (`claude --model <id>`), the Claude app
-//! opencode      OpenCode on OpenRouter (`openrouter/<slug>`), driven by a Paseo daemon: the Paseo app + web UI
-//! openclaw      claw-code inside an OpenClaw gateway (`openclaw/<Claude model id>`), Claude subscription: the OpenClaw
-//!               app + Control UI
-//! paseo-claude  Claude Code driven by a Paseo daemon (`paseo/<Claude model id>`), Claude subscription through
-//!               api-proxy.js (so an account switch needs no restart, accountswap.rs): the Paseo app + web UI
-//! aviary        Google Antigravity CLI (`agy`) or Claude Code driven by DE0CH/aviary's supervisor (`aviary/<model id>`),
-//!               sharing YYC AI's hermit-sandbox image, with Jarvis 4's own pigeon, magpie and hermit (DE0CH/aviary
-//!               jarvis/hermit/README.md); Gemini 4 Neon on Deyao's Google AI Ultra plan (`antigravity-auth` store),
-//!               or DeepSeek V4.1 Flash / GLM 5.3 (and titles/embeddings) on OpenRouter through aviary-gateway: the
-//!               chat web app at chat.deyaochen.com
-//! dsh           DeepSeek Harness (Deyao's fork DE0CH/deepseek-harness) on OpenRouter, routed only to DeepSeek's own
-//!               endpoint (`dsh/<OpenRouter slug>`; only the dated slugs have one): its web UI on the session's origin
+//! aviary        Google Antigravity CLI (`agy`) or Claude Code (OpenRouter) driven by DE0CH/aviary's supervisor
+//!               (`aviary/<model id>`), sharing YYC AI's hermit-sandbox image, with Jarvis 4's own pigeon, magpie and
+//!               hermit (DE0CH/aviary jarvis/hermit/README.md); Gemini 4 Neon on Deyao's Google AI Ultra plan
+//!               (`antigravity-auth` store), or DeepSeek V4.1 Flash / GLM 5.3 (and titles/embeddings) on OpenRouter
+//!               through aviary-gateway: the chat web app at chat.deyaochen.com
 //! antigravity   Google Antigravity CLI (`agy`) on Deyao's Google AI Ultra plan (`antigravity/gemini-4-neon-*`): the
 //!               Antigravity Remote Control dashboard is the remote; the Google login comes from the `antigravity-auth` store
+//! opencode      OpenCode on OpenRouter (`openrouter/<slug>`), driven by a Paseo daemon: the Paseo app + web UI
+//! dsh           DeepSeek Harness (Deyao's fork DE0CH/deepseek-harness) on OpenRouter, routed only to DeepSeek's own
+//!               endpoint (`dsh/<OpenRouter slug>`; only the dated slugs have one): its web UI on the session's origin
 //! ```
 //!
 //! The OpenCode list is Jarvis 1's curated one (every slug checked for tool calling on OpenRouter; prices are $/M
@@ -43,8 +38,32 @@ const fn m(id: &'static str, label: &'static str, harness: &'static str) -> Mode
 }
 
 pub const MODEL_CATALOG: &[ModelChoice] = &[
-    m("claude-opus-5-5", "Opus 5.5", "claude"),
-    m("claude-fable-5-2", "Fable 5.2", "claude"),
+    m(
+        "aviary/gemini-4-neon",
+        "Gemini 4 Neon — Google AI Ultra",
+        "aviary",
+    ),
+    m(
+        "aviary/deepseek/deepseek-v4.1-flash-1017",
+        "DeepSeek V4.1 Flash — $0.15 / $0.60",
+        "aviary",
+    ),
+    m("aviary/z-ai/glm-5.3", "GLM 5.3 — $1.40 / $4.40", "aviary"),
+    m(
+        "antigravity/gemini-4-neon-high",
+        "Gemini 4 Neon · High — Google AI Ultra",
+        "antigravity",
+    ),
+    m(
+        "antigravity/gemini-4-neon-xhigh",
+        "Gemini 4 Neon · XHigh — Google AI Ultra",
+        "antigravity",
+    ),
+    m(
+        "antigravity/gemini-4-neon-medium",
+        "Gemini 4 Neon · Medium — Google AI Ultra",
+        "antigravity",
+    ),
     m(
         "openrouter/z-ai/glm-5.3",
         "GLM 5.3 — $0.90 / $2.82",
@@ -75,21 +94,6 @@ pub const MODEL_CATALOG: &[ModelChoice] = &[
         "MiniMax M3 — $0.30 / $1.20",
         "opencode",
     ),
-    m("openclaw/claude-opus-5-5", "Opus 5.5", "openclaw"),
-    m("openclaw/claude-fable-5-2", "Fable 5.2", "openclaw"),
-    m("paseo/claude-opus-5-5", "Opus 5.5", "paseo-claude"),
-    m("paseo/claude-fable-5-2", "Fable 5.2", "paseo-claude"),
-    m(
-        "aviary/gemini-4-neon",
-        "Gemini 4 Neon — Google AI Ultra",
-        "aviary",
-    ),
-    m(
-        "aviary/deepseek/deepseek-v4.1-flash-1017",
-        "DeepSeek V4.1 Flash — $0.15 / $0.60",
-        "aviary",
-    ),
-    m("aviary/z-ai/glm-5.3", "GLM 5.3 — $1.40 / $4.40", "aviary"),
     m(
         "dsh/deepseek/deepseek-v4-pro-0813",
         "DeepSeek V4 Pro — $0.66 / $1.98",
@@ -100,64 +104,31 @@ pub const MODEL_CATALOG: &[ModelChoice] = &[
         "DeepSeek V4.1 Flash — $0.15 / $0.60",
         "dsh",
     ),
-    m(
-        "antigravity/gemini-4-neon-high",
-        "Gemini 4 Neon · High — Google AI Ultra",
-        "antigravity",
-    ),
-    m(
-        "antigravity/gemini-4-neon-xhigh",
-        "Gemini 4 Neon · XHigh — Google AI Ultra",
-        "antigravity",
-    ),
-    m(
-        "antigravity/gemini-4-neon-medium",
-        "Gemini 4 Neon · Medium — Google AI Ultra",
-        "antigravity",
-    ),
 ];
 
-/// the first model of each harness is its default: Opus 5.5 for the Claude ones (Deyao, 2026-11-17)
+/// the first model of each harness is its default
 pub const HARNESS_INFO: &[(&str, &str, &str)] = &[
-    ("claude", "Claude Code", "Claude subscription · Claude app"),
-    ("opencode", "OpenCode · OpenRouter", "Paseo app + web UI"),
-    (
-        "openclaw",
-        "claw-code · OpenClaw",
-        "Claude subscription · OpenClaw app + Control UI",
-    ),
-    (
-        "paseo-claude",
-        "Claude Code · Paseo",
-        "Claude subscription · Paseo app + web UI",
-    ),
     (
         "aviary",
         "Antigravity · aviary",
         "Gemini 4 Neon or OpenRouter · chat.deyaochen.com",
     ),
     (
-        "dsh",
-        "DeepSeek Harness · OpenRouter",
-        "DeepSeek V4 on DeepSeek's endpoint · web UI",
-    ),
-    (
         "antigravity",
         "Antigravity CLI · Gemini",
         "Gemini 4 Neon on Google AI Ultra · Antigravity Remote Control dashboard",
     ),
+    ("opencode", "OpenCode · OpenRouter", "Paseo app + web UI"),
+    (
+        "dsh",
+        "DeepSeek Harness · OpenRouter",
+        "DeepSeek V4 on DeepSeek's endpoint · web UI",
+    ),
 ];
 
-/// a Paseo daemon fronts the session (its app pairs with the daemon, its web UI is the session's tunnel origin):
-/// OpenCode on OpenRouter, or Claude Code
+/// a Paseo daemon fronts the session (its app pairs with the daemon, its web UI is the session's tunnel origin)
 pub fn paseo_harness(h: &str) -> bool {
-    h == "opencode" || h == "paseo-claude"
-}
-
-/// Claude Code reaches the API only through api-proxy.js, which sends the session's current Claude login per request
-/// (session-image harness-paseo-claude.sh): a running session switches accounts with no restart
-pub fn proxy_login_harness(h: &str) -> bool {
-    h == "paseo-claude"
+    h == "opencode"
 }
 
 pub fn default_model(harness: &str) -> &'static str {
@@ -186,14 +157,9 @@ pub fn session_model(harness: &str, model: &str) -> Result<String> {
 }
 
 impl Router {
-    /// the harness of a new session that names none, and the one New session opens on: aviary (Deyao, 2026-11-13)
-    /// where the policy offers it, else Claude Code
+    /// the harness of a new session that names none, and the one New session opens on: aviary
     pub fn default_harness(&self) -> &'static str {
-        if self.policy.harnesses.contains_key("aviary") {
-            "aviary"
-        } else {
-            "claude"
-        }
+        "aviary"
     }
 }
 

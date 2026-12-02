@@ -129,11 +129,9 @@ export type Session = {
   // a lifecycle action holding the session (others are refused 409) and a permission-mode / restart job
   // what a pause or destroy is waiting on, in plain words (e.g. "waiting for the machine's last snapshot")
   waiting?: string;
-  // the Claude account it runs on (rust/router/src/claudeaccounts.rs), fixed when it was made
-  claudeAccount?: string | null;
   // the store the machine is waiting on at boot (the core answered 423 "store X is locked" to its secrets pull)
   lockedStore?: string;
-  busy?: { kind: string; since?: string } | null; wake?: { kind: string; phase: string; error?: string; finishedAt?: string | null } | null; apiProxy?: "on" | "off";
+  busy?: { kind: string; since?: string } | null; wake?: { kind: string; phase: string; error?: string; finishedAt?: string | null } | null;
   // a memory-starvation episode (router, mirrors Jarvis 1's lib/memory.js): why, the memory now, and the size
   // the Upgrade button moves it to (always one: the next size doubles the memory, rust/router/src/sizes.rs), its memory and its
   // Fly guest ("8×performance · 32 GB"); absent outside an episode
@@ -160,24 +158,12 @@ export type Session = {
 };
 export type RepoEntry = { name: string; url: string; repo: string; store: string; sensitive?: boolean; fingerprint?: string; keyAt?: string };
 export type GhRepo = { fullName: string; url: string; htmlUrl: string; description?: string; language?: string; private?: boolean; fork?: boolean; archived?: boolean; pushedAt?: string };
-export type UsageLimit = { kind: string; group: string; percent: number; severity?: string; resetsAt: string | null; model: string | null; surface: string | null; active: boolean };
-export type Usage = {
-  fetchedAt: string; cached?: boolean; stale?: boolean; error?: string;
-  limits: UsageLimit[];
-  extraUsage: { enabled: boolean; monthlyLimit: number; usedCredits: number; utilization: number; currency: string; decimalPlaces: number; disabledReason?: string | null; spendLimitReached: boolean } | null;
+export type GeminiQuotaWindow = { id: string; label: string; percent: number; usedPercent: number; remainingPercent: number; resetsAt?: string | null };
+export type GeminiUsage = {
+  connected: boolean; email?: string; tier?: string;
+  windows: GeminiQuotaWindow[]; fetchedAt?: string; stale?: boolean; error?: string;
 };
-// a Claude account (GET api/claude-accounts; rust/router/src/claudeaccounts.rs): the router's Claude key store claude-<name>,
-// its login's state (no secrets), whether New session pre-picks it, and the sessions using it
-export type ClaudeAccount = {
-  store: string; name: string; default: boolean; sessions: string[];
-  hasLogin: boolean; expiresAt: number | null; expired: boolean; email: string; accountUuid?: string; source: string;
-  updatedAt: string | null; refreshedAt: string | null; needLogin?: boolean; rejected?: boolean; error?: string; loginInProgress: boolean;
-  participants?: { id: string; seen: string }[];
-};
-export type ClaudeAccounts = { default: string; accounts: ClaudeAccount[] };
-export const loadClaudeAccounts = () => api<ClaudeAccounts>("GET", "api/claude-accounts");
-// the core's store of the one shared login before accounts: sessions from before still hold it; never picked again
-export const LEGACY_CLAUDE_STORE = "claude";
+export const loadGeminiUsage = (force = false) => api<GeminiUsage>("GET", "api/gemini/usage" + (force ? "?refresh=1" : ""));
 export function fromNow(iso: string | Date) { const d = new Date(iso).getTime() - Date.now(); return d < 0 ? ago(iso) : "in " + ago(new Date(Date.now() - d)).replace(" ago", "").replace("just now", "a moment"); }
 export type TailMessage = { role: "user" | "assistant"; text: string; at?: string };
 export type ArchiveInfo = { file: string; bytes?: number; uploadSeconds?: number; title: string; transcripts: string[] | null; artifacts: number; signer?: string; snapshotAt?: string; last?: TailMessage | null };
@@ -273,15 +259,11 @@ export type CoreStore = {
 // which stores each harness brings (GET api/policy): the router adds them to a session, so the app
 // doesn't offer them in pickers or list them in summaries
 export type Policy = Record<string, string[]>;
-// the harnesses that run on a Claude account (policy/stores.json `claudeAccount`), filled by loadPolicy
-export const accountHarnesses = new Set<string>(["claude", "openclaw", "paseo-claude"]);
 export async function loadPolicy(): Promise<Policy> {
-  const j = await api<{ harnesses?: Record<string, { stores?: string[]; claudeAccount?: boolean }> }>("GET", "api/policy");
+  const j = await api<{ harnesses?: Record<string, { stores?: string[] }> }>("GET", "api/policy");
   const out: Policy = {};
-  accountHarnesses.clear();
   for (const [h, v] of Object.entries(j.harnesses || {})) {
     out[h] = v.stores || [];
-    if (v.claudeAccount) accountHarnesses.add(h);
   }
   return out;
 }
@@ -315,7 +297,7 @@ export async function storeVersions(store: string): Promise<{ current: string; v
 export function challengeRequest(a: Approval, p: Policy = {}): { stores: string[]; sensitive: string[]; harness: string; addedStore?: string; permissionMode?: string } {
   try {
     const r = JSON.parse(a.challenge.payload).request || {};
-    const harness = r.options?.harness || "claude", h = new Set(p[harness] || []);
+    const harness = r.options?.harness || "aviary", h = new Set(p[harness] || []);
     return { stores: (r.stores || []).filter((n: string) => !h.has(n)), sensitive: r.sensitive || [], harness, addedStore: r.addedStore || undefined, permissionMode: r.options?.permissionMode === "bypass" ? "bypass" : "auto" };
   } catch { return { stores: [], sensitive: [], harness: "?" }; }
 }
@@ -323,13 +305,12 @@ export function challengeRequest(a: Approval, p: Policy = {}): { stores: string[
 export const newId = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
 
 export const REGION: Record<string, string> = { arn: "Stockholm", fra: "Frankfurt", ams: "Amsterdam", lhr: "London", cdg: "Paris", waw: "Warsaw", mad: "Madrid", iad: "Virginia", ord: "Chicago", sjc: "San Jose", lax: "Los Angeles", sin: "Singapore", nrt: "Tokyo", hkg: "Hong Kong", syd: "Sydney" };
-export const HARNESS: Record<string, string> = { claude: "Claude Code", opencode: "OpenCode", openclaw: "OpenClaw", "paseo-claude": "Claude Code · Paseo", aviary: "Claude Code · aviary", antigravity: "Antigravity CLI · Gemini" };
+export const HARNESS: Record<string, string> = { aviary: "Antigravity · aviary", antigravity: "Antigravity CLI · Gemini", opencode: "OpenCode", dsh: "DeepSeek Harness" };
 export function ago(iso: string | Date) {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
   if (s < 60) return "just now"; if (s < 3600) return Math.floor(s / 60) + " min ago"; if (s < 86400) return Math.floor(s / 3600) + " h ago"; return Math.floor(s / 86400) + " d ago";
 }
-// what the Claude app calls it (Jarvis 1's order, rust/router/src/discord.rs sessionTitle): the app's own title — which
-// follows a rename in the app — then a name pinned in the CLI, the label from New session, the AI title
+// display title priority (rust/router/src/discord.rs sessionTitle)
 export const sessionTitle = (m: Session) => m.serverTitle || m.userTitle || m.label || m.aiTitle || m.title || m.name || m.id;
 export const usd = (n: number) => "USD " + (Math.round(n * 100) / 100).toFixed(2);
 /** "at 07:52" / "Oct 12 07:52", with how far away it is */
@@ -350,7 +331,7 @@ export function cronEvery(sec: number) {
 export const HOLDERS: Record<string, { title: string; sub: string }> = {
   terminal: { title: "Terminal", sub: "read the screen and type into the session" },
   status: { title: "Status", sub: "read the screen, press Escape on a prompt left waiting" },
-  login: { title: "Login repair", sub: "write fresh Claude credentials and send “continue”" },
+  login: { title: "Login repair", sub: "refresh agent credentials and send “continue”" },
   archive: { title: "Archive check", sub: "list uncommitted work before a destroy" },
   remote: { title: "Remote page", sub: "read the web UI's link and the pairing offer or gateway token" },
 };
@@ -363,7 +344,7 @@ export const DEPLOY_KEY_TOKEN_STORE = "github-deploy-keys";
 /** the stores a session (or a record) was given, without the ones its harness brought */
 export const storesOf = (m: Session, p: Policy = {}) => {
   const all = m.stores && m.stores.length ? m.stores : (m.environment || "").split(",").filter(Boolean);
-  const h = new Set(p[m.harness || "claude"] || []);
+  const h = new Set(p[m.harness || "aviary"] || []);
   return all.filter((n) => !h.has(n) && n !== CORE_STORE);
 };
 

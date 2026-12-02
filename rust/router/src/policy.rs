@@ -1,6 +1,5 @@
-//! The router's policy (policy/stores.json, baked into its image): which stores each harness brings, and whether it
-//! runs on a Claude account. The router adds the stores to a session's; the app hides them. The core knows nothing
-//! about it.
+//! The router's policy (policy/stores.json, baked into its image): which stores each harness brings. The router adds
+//! the stores to a session's; the app hides them. The core knows nothing about it.
 
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
@@ -19,9 +18,6 @@ pub struct Policy {
 #[serde(default)]
 pub struct HarnessPolicy {
     pub stores: Vec<String>,
-    /// its sessions run on a Claude account (claudeaccounts.rs): the one picked, else the default
-    #[serde(rename = "claudeAccount", skip_serializing_if = "std::ops::Not::not")]
-    pub claude_account: bool,
 }
 
 pub fn load_policy(path: &str) -> Result<Policy> {

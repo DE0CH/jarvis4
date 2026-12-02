@@ -10,7 +10,6 @@
 //!             (a one-shot's report hook doesn't survive: its DM is lost, the destroy isn't)
 //! starting    a kernel line's start or resume: carried on from where the records say it is (kernel_continue)
 //! mode        the permission-mode switch run again (setting the mode it already has is a no-op)
-//! account     the machine told again, the switch checked as a fresh one
 //! anything else (an old-core line's start or resume: Jarvis 4 runs no old core): cut off as before (end_cut_off),
 //!             the session failed or paused with the reason, for Deyao to run again
 //! ```
@@ -18,7 +17,6 @@
 //! An approved add-store on a kernel line is answered within its request (kernelline.rs respond_kernel_add): a replica
 //! that dies fails the request, and the app sends the same signatures again (every step of it is safe to repeat).
 
-use crate::autopilot::Registry;
 use crate::db::DB;
 use crate::flows::DestroyOpts;
 use crate::router::{Busy, Router, router_id};
@@ -255,38 +253,6 @@ impl Router {
                 return;
             };
             std::thread::spawn(move || r.mode_run(&sid, &a.mode, wj, unlock));
-        } else if j.kind == "account" && s.state == "started" {
-            let Ok(wj) = self.ops.start_job(&j.session, "account") else {
-                unlock.call();
-                return;
-            };
-            // the account is already the session's (set before the job began): the machine is told again and its
-            // switch is checked as a fresh one (what ran before isn't known here)
-            self.send(&s.machine_id, "claude-account");
-            let m = s.machine_id.clone();
-            std::thread::spawn(move || {
-                let _u = crate::flows::scopeguard(move || unlock.call());
-                let Some(to) = r.accounts().hub(&a.store) else {
-                    r.ops.phase(
-                        &wj,
-                        "failed",
-                        Some(&anyhow!("no Claude account {}", a.store)),
-                    );
-                    return;
-                };
-                match r.run_account_switch(
-                    &wj,
-                    &sid,
-                    &m,
-                    &a.harness,
-                    Registry::default(),
-                    &to,
-                    a.continue_,
-                ) {
-                    Err(e) => r.ops.phase(&wj, "failed", Some(&e)),
-                    Ok(()) => r.ops.phase(&wj, "done", None),
-                }
-            });
         } else if j.kind == "destroying" && s.state == "destroying" {
             let op = self.lc_begin(&j.session, "destroy");
             op.machine(&s.machine_id);

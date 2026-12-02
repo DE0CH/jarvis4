@@ -31,7 +31,7 @@ struct TasksView: View {
           if model.tasksLoaded && model.tasks.schedules.isEmpty { Text(model.tasks.instances.isEmpty ? "No schedules yet. Make a task first." : "No schedules yet.").foregroundStyle(.secondary) }
         } header: { Text("Daily schedules") }
         Section {
-          if model.tasksLoaded && model.tasks.templates.isEmpty { Text("No templates in tasks/ yet. Ask Claude to write one.").foregroundStyle(.secondary) }
+          if model.tasksLoaded && model.tasks.templates.isEmpty { Text("No templates in tasks/ yet. Ask an agent to write one.").foregroundStyle(.secondary) }
           ForEach(model.tasks.templates) { t in
             NavigationLink(value: TaskRoute.edit(template: t.name, instance: nil)) { TemplateRow(t: t) }
               .disabled(t.error != nil)
@@ -123,7 +123,7 @@ private struct TemplateRow: View {
       Text(t.title).font(.headline)
       HStack(spacing: 6) {
         Text(t.name).font(.footnote.monospaced()).foregroundStyle(.secondary)
-        if t.hasPrompt { StatusPill(text: "Claude prompt", color: .blue) }
+        if t.hasPrompt { StatusPill(text: "Prompt", color: .blue) }
       }
       if !t.stores.isEmpty { Text(t.stores.joined(separator: ", ")).font(.footnote.monospaced()).foregroundStyle(.secondary) }
       if let e = t.error { LabeledContent("Broken task.json", value: e).font(.footnote).foregroundStyle(.red) }

@@ -59,9 +59,6 @@ pub struct Session {
     pub time_machine: Option<crate::timemachine::TimeMachine>,
     pub harness: String,
     pub stores: Option<Vec<String>>,
-    /// claudeaccounts.rs: the Claude account it uses, fixed when made
-    #[serde(rename = "claudeAccount", skip_serializing_if = "String::is_empty")]
-    pub claude_account: String,
     pub repos: String,
     /// content.rs: the content stores the line gets (signed in its config)
     #[serde(skip_serializing_if = "Option::is_none")]

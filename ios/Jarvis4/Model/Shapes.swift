@@ -16,9 +16,7 @@ struct Session: Identifiable, Equatable, Hashable {
   var frozenSince: Date? { j["timeMachine"]["since"].string?.isoDate }
   var frozenUntil: Date? { j["timeMachine"]["until"].string?.isoDate }
   var status: String? { j["status"].text }
-  var harness: String { j["harness"].text ?? "claude" }
-  /// the Claude account it runs on (rust/router/src/claudeaccounts.rs), fixed when it was made
-  var claudeAccount: String? { j["claudeAccount"].text }
+  var harness: String { j["harness"].text ?? "aviary" }
   var model: String? { j["model"].text }
   var region: String? { j["region"].text }
   /// where its machines run (rust/router/src/awsrunner.rs): aws | fly | fabric
@@ -53,8 +51,8 @@ struct Session: Identifiable, Equatable, Hashable {
   /// will wake by itself: the router's willWake, which the live dashboard and the chat read (app/src/lib/schedule.ts)
   var hasSchedule: Bool { !wakeups.isEmpty || !crons.isEmpty || !watches.isEmpty || chatScheduleAt != nil }
   var isTaskLine: Bool { harness.hasPrefix("task:") }
-  /// OpenCode and OpenClaw sessions aren't in the Claude app: their primary action is the Remote page
-  var hasRemote: Bool { harness == "opencode" || harness == "openclaw" || harness == "paseo-claude" || harness == "aviary" || harness == "antigravity" }
+  /// harnesses that expose a Remote page (chat URL, dashboard, or pairing offer)
+  var hasRemote: Bool { harness == "aviary" || harness == "antigravity" || harness == "opencode" || harness == "dsh" }
   /// what the Claude app calls it (rust/router/src/discord.rs sessionTitle): the app's title, a CLI name, the label, the AI title
   var title: String {
     for k in ["serverTitle", "userTitle", "label", "aiTitle", "title", "name"] { if let t = j[k].text { return t } }

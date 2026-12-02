@@ -56,7 +56,7 @@ export function CopyButton({ value, what, id, size = 1, label = "Copy" }: { valu
 
 // what a conversation ended on (a paused or previous session's card), clamped to three lines
 export function LastMessage({ last }: { last: { role: "user" | "assistant"; text: string } }) {
-  return <Quote by={last.role === "user" ? "Last message (you)" : "Last message (Claude)"} lines={3}>{last.text}</Quote>;
+  return <Quote by={last.role === "user" ? "Last message (you)" : "Last message (assistant)"} lines={3}>{last.text}</Quote>;
 }
 // a Quote kept folded behind a Show button: for text of any length (a cron's prompt) that would otherwise grow the card
 export function FoldedQuote({ by, children, id, color, mt = 2 }: { by: string; children: string; id: string; color?: ColorName; mt?: 1 | 2 | 3 }) {

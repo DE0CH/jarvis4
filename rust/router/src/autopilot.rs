@@ -470,7 +470,7 @@ impl Liveness {
 pub fn plan_tick(
     d: &mut Persisted,
     now: GoTime,
-    stored_exp: &BTreeMap<String, i64>,
+    _stored_exp: &BTreeMap<String, i64>,
     c: &PilotConfig,
     busy: &dyn Fn(&str) -> bool,
     veto: &dyn Fn(&Persisted, &str) -> bool,
@@ -634,38 +634,6 @@ pub fn plan_tick(
             }
         }
 
-        // Claude login: a session with a Claude account keeps that account's pair in step by itself; a turn that
-        // stopped on "Please run /login" gets "continue" once the session's pair is in step again
-        let exp = stored_exp.get(&s_view.claude_account).copied().unwrap_or(0);
-        if let Some(g) = g
-            && !operating
-            && !in_flight(&l.login_busy_at, &now)
-            && !s_view.claude_account.is_empty()
-            && exp > (now.unix_nanos() / 1_000_000) as i64
-            && g.creds_expires_at >= exp
-            && g.status == "idle"
-        {
-            let u = &g.auth_failed;
-            if !u.is_empty()
-                && l.login_repaired
-                    .as_ref()
-                    .is_none_or(|m| m.uuid != *u && now.sub(&m.at) >= c.repair_every)
-            {
-                l.login_repaired = Some(RepairMark {
-                    uuid: u.clone(),
-                    at: now,
-                });
-                l.login_busy_at = now;
-                out.push(PilotAction {
-                    kind: "login".into(),
-                    session: id.clone(),
-                    repair: u.clone(),
-                    name: name.clone(),
-                    ..Default::default()
-                });
-            }
-        }
-
         // a prompt unanswered for waiting_cancel → Escape (once per waiting episode)
         match g {
             Some(g) if g.status == "waiting" && !operating => match &mut l.waiting {
@@ -727,10 +695,12 @@ pub fn plan_tick(
 
 pub fn attention_text(kind: &str, name: &str) -> String {
     match kind {
-        "waiting" => format!("🟠 Session “{name}” needs you — Claude is waiting for your input."),
-        "idle" => format!("🟢 Session “{name}” is idle — Claude finished and is waiting."),
+        "waiting" => {
+            format!("🟠 Session “{name}” needs you — the agent is waiting for your input.")
+        }
+        "idle" => format!("🟢 Session “{name}” is idle — the agent finished and is waiting."),
         _ => format!(
-            "🔴 Session “{name}” isn't running a live Claude session — it may have died or need a re-login."
+            "🔴 Session “{name}” isn't running a live agent session — it may have died or need a re-login."
         ),
     }
 }
@@ -767,7 +737,7 @@ pub fn downgrade_text(name: &str, ev: &[Refusal]) -> String {
     for e in ev.iter().rev() {
         if e.kind == "fallback" {
             return format!(
-                "🟡 Session “{name}”: {}'s safeguards flagged a message{} — Claude Code switched it to {}.",
+                "🟡 Session “{name}”: {}'s safeguards flagged a message{} — the agent switched it to {}.",
                 or(&e.from, "the model"),
                 cat(e),
                 or(&e.to, "a fallback model")
@@ -804,7 +774,7 @@ pub const HARNESS_STUCK_PREFIX: &str = "the harness didn't come up";
 /// the failed session's error — the wait and the last lines of the pane
 pub fn harness_stuck_text(wait: TD, screen: &str) -> String {
     let mut msg = format!(
-        "{HARNESS_STUCK_PREFIX} within {} of boot (Claude Code never reported a live Remote Control host)",
+        "{HARNESS_STUCK_PREFIX} within {} of boot (the harness never reported ready)",
         crate::flows::wait_text(std::time::Duration::from_secs(
             wait.whole_seconds().max(0) as u64
         ))
@@ -863,7 +833,7 @@ impl Router {
         if !running {
             return;
         }
-        let stored_exp = self.login_expiries();
+        let stored_exp = BTreeMap::new();
         let r = self.clone();
         let acts = self.st.do_(|d| {
             let now = GoTime::now();
@@ -1022,7 +992,7 @@ impl Router {
                     }
                     r.clear_live(&a.session, |l| l.dialog_reported = true);
                     r.dm(&format!(
-                        "🟡 Session “{}”: the safeguards flagged a message — Claude Code is asking whether to switch to another model.",
+                        "🟡 Session “{}”: the safeguards flagged a message — the agent is asking whether to switch to another model.",
                         a.name
                     ));
                 });
@@ -1049,13 +1019,6 @@ impl Router {
                             a.name
                         ),
                     }
-                });
-            }
-            "login" => {
-                let r = self.clone();
-                std::thread::spawn(move || {
-                    r.repair_login(&a);
-                    r.clear_live(&a.session, |l| l.login_busy_at = GoTime::default());
                 });
             }
             _ => {}

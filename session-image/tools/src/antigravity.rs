@@ -170,10 +170,68 @@ fn read_json(path: &Path) -> Value {
         .unwrap_or_else(|| json!({}))
 }
 
+/// Pushes the Antigravity OAuth token to the router (`POST $JARVIS_URL/api/gemini/login` via the machine's local
+/// signed proxy) so Jarvis 4 Settings can display Gemini quota usage. Best-effort and deduplicated per token value.
+fn push_token_to_router(tok: &str) {
+    let trimmed = tok.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let base = env("JARVIS_URL");
+    let base = base.trim_end_matches('/');
+    if base.is_empty() {
+        return;
+    }
+    let stamp = Path::new(AGY_DATA).join(".token-router-pushed");
+    let client_id = env("GEMINI_OAUTH_CLIENT_ID");
+    let client_secret = env("GEMINI_OAUTH_CLIENT_SECRET");
+    let mark_src = format!("{trimmed}|{client_id}|{client_secret}");
+    let mark = format!(
+        "{}:{}",
+        mark_src.len(),
+        mark_src.bytes().fold(0u64, |acc, b| acc
+            .wrapping_mul(131)
+            .wrapping_add(u64::from(b)))
+    );
+    if fs::read_to_string(&stamp).ok().as_deref() == Some(mark.as_str()) {
+        return;
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(5))
+        .try_proxy_from_env(false)
+        .build();
+    let mut payload = json!({ "token": trimmed });
+    if !client_id.is_empty() {
+        payload["clientId"] = json!(client_id);
+    }
+    if !client_secret.is_empty() {
+        payload["clientSecret"] = json!(client_secret);
+    }
+    let body = payload.to_string();
+    match agent
+        .post(&format!("{base}/api/gemini/login"))
+        .set("Content-Type", "application/json")
+        .send_string(&body)
+    {
+        Ok(r) if r.status() < 300 => {
+            let _ = write_mode(&stamp, &mark, 0o600);
+            say("synced Gemini login to router for usage tracking");
+        }
+        Ok(r) => say(&format!(
+            "WARN router /api/gemini/login answered HTTP {}",
+            r.status()
+        )),
+        Err(e) => say(&format!("WARN router /api/gemini/login: {e}")),
+    }
+}
+
 /// the store's token into the CLI's file when the file is missing (or empty): a fresh machine has no login
 pub(crate) fn restore_token() {
     let path = Path::new(AGY_DATA).join("antigravity-oauth-token");
     if fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false) {
+        if let Ok(existing) = fs::read_to_string(&path) {
+            push_token_to_router(&existing);
+        }
         return;
     }
     let tok = env(TOKEN_KEY);
@@ -184,7 +242,10 @@ pub(crate) fn restore_token() {
         return;
     }
     match write_mode(&path, &tok, 0o600) {
-        Ok(()) => say("login restored from the antigravity-auth store"),
+        Ok(()) => {
+            say("login restored from the antigravity-auth store");
+            push_token_to_router(&tok);
+        }
         Err(e) => say(&format!("WARN the store token could not be written: {e}")),
     }
 }
@@ -195,7 +256,11 @@ pub(crate) fn sync_token() {
     let Ok(tok) = fs::read_to_string(&path) else {
         return;
     };
-    if tok.trim().is_empty() || tok == env(TOKEN_KEY) {
+    if tok.trim().is_empty() {
+        return;
+    }
+    push_token_to_router(&tok);
+    if tok == env(TOKEN_KEY) {
         return;
     }
     let stamp = Path::new(AGY_DATA).join(".token-synced");

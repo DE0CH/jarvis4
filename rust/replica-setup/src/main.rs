@@ -255,11 +255,12 @@ impl Ctx {
             ("RH_SECRET", format!("secret-{rnd}")),
             ("CF_ACCESS_CLIENT_ID", format!("tunnel-id-{rnd}")),
             ("CF_ACCESS_CLIENT_SECRET", format!("tunnel-secret-{rnd}")),
-            ("JARVIS_NOT_SENSITIVE", "rh-plain".to_string()),
+            ("OPENROUTER_API", format!("or-dummy-{rnd}")),
+            ("JARVIS_NOT_SENSITIVE", "rh-plain,openrouter".to_string()),
         ];
         let keys_file = format!("GITHUB_DEPLOY_KEYS_TOKEN=file:{}", tok.display());
         let fly_tok = self.w.join("fly.tok").display().to_string();
-        let steps: [&[&str]; 8] = [
+        let steps: [&[&str]; 9] = [
             &["pin-master"],
             &["create", "rh-plain"],
             &[
@@ -285,6 +286,13 @@ impl Ctx {
                 "CF_ACCESS_CLIENT_ID=replica dummy tunnel id",
                 "--explain",
                 "CF_ACCESS_CLIENT_SECRET=replica dummy tunnel secret",
+            ],
+            &[
+                "write",
+                "openrouter",
+                "OPENROUTER_API",
+                "--explain",
+                "OPENROUTER_API=replica dummy OpenRouter key",
             ],
             &[
                 "write",

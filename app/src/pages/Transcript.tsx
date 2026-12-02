@@ -29,7 +29,7 @@ export function Transcript({ spec }: { spec: TranscriptSpec }) {
         : <View nativeID="pt-msgs" style={{ gap: 12, marginTop: 12 }}>
             {msgs.map((m, i) => (
               <View key={i} {...({ dataSet: { role: m.role } } as any)}>
-                <P size={1} weight="bold" color="gray" upper mb={1}>{m.role === "user" ? "You" : "Claude"}{m.at ? <Text weight="regular">{" · " + new Date(m.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</Text> : null}</P>
+                <P size={1} weight="bold" color="gray" upper mb={1}>{m.role === "user" ? "You" : "Assistant"}{m.at ? <Text weight="regular">{" · " + new Date(m.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</Text> : null}</P>
                 {m.role === "user"
                   ? <Card size={1} variant="surface"><P size={2} selectable>{m.text}</P></Card>
                   : <P size={2} selectable>{m.text}</P>}

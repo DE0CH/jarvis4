@@ -144,6 +144,31 @@ impl Router {
         }
     }
 
+    /// a path-scoped Cloudflare Access service token (common_name == client_id, no email)
+    pub fn require_client(&self, w: &mut W, req: &Req, aud: &str, client_id: &str) -> bool {
+        if self.cfg.no_access {
+            return true;
+        }
+        if aud.is_empty() || client_id.is_empty() {
+            write_json(
+                w,
+                503,
+                &json!({"error": "the router has no Access audience / client id for this path"}),
+            );
+            return false;
+        }
+        match self
+            .access()
+            .verify(&req.header("Cf-Access-Jwt-Assertion"), aud)
+        {
+            Ok(c) if c.email.is_empty() && c.common_name == client_id => true,
+            _ => {
+                write_json(w, 403, &json!({"error": "Access service token required"}));
+                false
+            }
+        }
+    }
+
     /// a setup call is signed by the setup key over "<METHOD> <path> <unix time> <sha256hex body>", within two
     /// minutes, each signature once
     pub fn check_setup_sig(
@@ -394,7 +419,6 @@ pub fn session_view(s: &Session, d: &Persisted) -> Map<String, Value> {
         "model": s.model, "permissionMode": s.permission_mode, "guest": guest, "size": s.size, "pausedAt": s.paused_at,
         "image": s.image, "createRequestId": s.request_id, "repos": s.repos, "discordChannel": s.discord_channel,
         "waiting": s.waiting, "lockedStore": s.locked_store, "carryLost": s.carry_lost, "oldCore": s.old_core,
-        "claudeAccount": null_if_empty(&s.claude_account),
         "kernel": s.kernel.is_some(),
         "failedAt": s.failed_at,
         "lost": s.lost,

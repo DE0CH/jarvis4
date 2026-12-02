@@ -70,7 +70,7 @@ function TemplateCard({ t }: { t: TaskTemplate }) {
       <Rows mt={1}>
         <Row label="Name" mono>{t.name}</Row>
         {!!t.stores?.length && <Row label="Stores"><BadgeList items={t.stores} /></Row>}
-        {!!t.prompt && <Row label="Claude prompt"><Badge color="blue">yes</Badge></Row>}
+        {!!t.prompt && <Row label="Prompt"><Badge color="blue">yes</Badge></Row>}
       </Rows>
       {t.error ? <P size={2} color="red" mt={1}>Broken task.json: {t.error}</P>
         : <>

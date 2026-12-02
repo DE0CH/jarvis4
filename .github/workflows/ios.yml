@@ -114,8 +114,8 @@ jobs:
           W="$RUNNER_TEMP/w"
           NO_CORE=1 "$IOS_CI" standins "$W"
           mkdir -p out
-          # the test policy: the claude harness brings claude-login
-          echo '{"harnesses":{"claude":{"stores":["claude-login"]},"opencode":{"stores":[]}}}' > "$W/policy.json"
+          # the test policy: the antigravity harness brings antigravity-auth
+          echo '{"harnesses":{"antigravity":{"stores":["antigravity-auth"]},"opencode":{"stores":[]}}}' > "$W/policy.json"
       - run: brew install xcodegen
       - name: Xcode 27.0 and a booted iPhone 17 (iPhone18,3) on iOS 27.0, as Deyao's phone
         uses: ./.github/actions/ios-simulator

@@ -25,7 +25,7 @@ fn j1_put(rg: &Rig, name: &str, body: &[u8]) {
 
 fn j1_snapshot(rg: &Rig) -> BTreeMap<String, Vec<u8>> {
     let session = format!(
-        r#"{{"id":"{J1_TEST_ID}","title":"OWCS ticket cron","label":"","model":"claude-opus-5-5","size":"xlarge","harness":"claude","permissionMode":"auto","autoPause":"on","repos":"https://github.com/de0ch/claude-env.git https://github.com/DE0CH/YCC.git","pausedAt":"2026-10-12T13:50:30.612Z","metadata":{{"cron_owcs":"{{\"name\":\"owcs\",\"prompt\":\"check\",\"every\":86400,\"nextAt\":1}}"}}}}"#
+        r#"{{"id":"{J1_TEST_ID}","title":"OWCS ticket cron","label":"","model":"aviary/gemini-4-neon","size":"xlarge","harness":"aviary","permissionMode":"auto","autoPause":"on","repos":"https://github.com/de0ch/claude-env.git https://github.com/DE0CH/YCC.git","pausedAt":"2026-10-12T13:50:30.612Z","metadata":{{"cron_owcs":"{{\"name\":\"owcs\",\"prompt\":\"check\",\"every\":86400,\"nextAt\":1}}"}}}}"#
     );
     let files: BTreeMap<String, Vec<u8>> = [
         ("session.json".to_string(), session.into_bytes()),
@@ -181,7 +181,7 @@ fn jarvis1_import_prepare_and_import() {
             && s.label == "OWCS ticket cron"
             && s.size == "large"
             && s.permission_mode == "bypass" // Jarvis 1 ran it in auto: bypass is the only start mode
-            && s.model == "claude-opus-5-5"
+            && s.model == "aviary/gemini-4-neon"
             && s.repos == "https://github.com/de0ch/claude-env.git,https://github.com/DE0CH/YCC.git"
             && s.stores.as_ref().map(|x| x.join(",")).as_deref() == Some("default,tunnel")
             && s.live.as_ref().is_some_and(|l| !l.auto_pause_off),

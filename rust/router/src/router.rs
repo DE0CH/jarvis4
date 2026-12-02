@@ -132,8 +132,8 @@ pub struct Router {
     pub ops: crate::sessionops::OpsState,
     pub policy: crate::policy::Policy,
     pub setup_seen: Mutex<BTreeMap<String, i64>>,
-    /// claudeaccounts.rs: the Claude accounts and their logins
-    pub claude: OnceLock<Arc<crate::claudeaccounts::ClaudeAccounts>>,
+    /// geminiusage.rs: Google AI Ultra / Antigravity Gemini quota tracking
+    pub gemini: crate::geminiusage::GeminiUsage,
     /// this router, for what it hands out a weak reference to (set by new)
     pub me: OnceLock<std::sync::Weak<Router>>,
     /// nextcore.rs: the next core and the flip
@@ -215,7 +215,7 @@ impl Router {
             ops: Default::default(),
             policy,
             setup_seen: Mutex::new(BTreeMap::new()),
-            claude: OnceLock::new(),
+            gemini: Default::default(),
             me: OnceLock::new(),
             next: crate::nextcore::NextCores::from_env(),
             box_override: RwLock::new(None),

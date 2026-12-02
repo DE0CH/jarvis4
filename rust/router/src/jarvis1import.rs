@@ -424,19 +424,11 @@ impl Router {
 
     /// the prepared Jarvis 1 session as a new session waiting for the phone (approval kind new-session,
     /// options.restore names it). The same import asked again answers the session it already made (requestId).
-    pub fn import_jarvis1(
-        self: &Arc<Self>,
-        id: &str,
-        mut i: J1ImportIn,
-        o: Origin,
-    ) -> Result<String> {
+    pub fn import_jarvis1(self: &Arc<Self>, id: &str, i: J1ImportIn, o: Origin) -> Result<String> {
         self.ensure_prepared_jarvis1(id)?;
         let (_, sum, rec) = self.prepared_jarvis1(id)?;
-        // the shared login's old store comes as the Claude account
-        i.stores
-            .retain(|n| n != crate::claudeaccounts::LEGACY_CLAUDE_STORE);
         let label = first_non_empty(&[&rec.title, &rec.label, &format!("Jarvis 1 {id}")]);
-        let harness = first_non_empty(&[&rec.harness, "claude"]);
+        let harness = first_non_empty(&[&rec.harness, "aviary"]);
         let h = self
             .policy
             .harnesses

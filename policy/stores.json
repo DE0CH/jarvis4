@@ -1,36 +1,6 @@
 {
-  "comment": "Which stores each harness brings (the router adds them to a session; the app hides them), and whether it runs on a Claude account (`claudeAccount`: the account picked at New session, else the default; rust/router/src/claudeaccounts.rs, DECISIONS 185). Sensitivity and the Fly store live in the core, not here. `tunnel` holds CF_ACCESS_CLIENT_ID/SECRET = the Access service token jarvis2-tunnel, which the cf-tunnel Worker confines to registering Jarvis 4 session tunnels (the web UI of OpenCode/Paseo, OpenClaw and dsh; tunnel pages and drops in Claude sessions, TUNNEL_ID = the session id). openclaw, paseo-claude (Claude Code driven by Paseo) and aviary (driven by aviary's supervisor) run on their provider login; `antigravity-auth` (not sensitive, as `aviary-gw` and `tunnel`: Deyao, 2026-12-01; the earlier sensitive store `antigravity` stays only for the sessions made with it) holds ANTIGRAVITY_TOKEN for Gemini 4 Neon in both `aviary` and `antigravity` sessions. `aviary-gw` (not sensitive, as `tunnel`: Deyao, 2026-11-12; the earlier sensitive store `aviary` stays only for the sessions made with it) holds AVIARY_GW_ACCESS_ID/SECRET = the Access service token aviary-gateway, which admits a session machine's aviary-gateway to chat-gw.deyaochen.com (hermit-jarvis's gateway listener; DE0CH/aviary jarvis/hermit/README.md); the sandbox token, not this, says which session it is. aviary also brings `openrouter` (OPENROUTER_API): its gateway sends the calls of an OpenRouter model on the chat's menu (GLM 5.3) there; the key stays with the gateway, outside the sandbox.",
+  "comment": "Which stores each harness brings (the router adds them to a session; the app hides them). Sensitivity and the Fly store live in the core, not here. `tunnel` holds CF_ACCESS_CLIENT_ID/SECRET = the Access service token jarvis2-tunnel, which the cf-tunnel Worker confines to registering Jarvis 4 session tunnels (the web UI of OpenCode/Paseo and dsh, plus tunnel pages and drops, TUNNEL_ID = the session id). `antigravity-auth` (not sensitive, as `aviary-gw` and `tunnel`) holds ANTIGRAVITY_TOKEN for Gemini 4 Neon in both `aviary` and `antigravity` sessions. `aviary-gw` (not sensitive) holds AVIARY_GW_ACCESS_ID/SECRET = the Access service token aviary-gateway, which admits a session machine's aviary-gateway to chat-gw.deyaochen.com. `aviary` also brings `openrouter` (OPENROUTER_API) for OpenRouter models (DeepSeek V4.1 Flash, GLM 5.3), titles, and embeddings.",
   "harnesses": {
-    "claude": {
-      "stores": [
-        "tunnel"
-      ],
-      "claudeAccount": true
-    },
-    "opencode": {
-      "stores": [
-        "openrouter",
-        "tunnel"
-      ]
-    },
-    "openclaw": {
-      "stores": [
-        "tunnel"
-      ],
-      "claudeAccount": true
-    },
-    "paseo-claude": {
-      "stores": [
-        "tunnel"
-      ],
-      "claudeAccount": true
-    },
-    "dsh": {
-      "stores": [
-        "openrouter",
-        "tunnel"
-      ]
-    },
     "aviary": {
       "stores": [
         "antigravity-auth",
@@ -42,6 +12,18 @@
     "antigravity": {
       "stores": [
         "antigravity-auth"
+      ]
+    },
+    "opencode": {
+      "stores": [
+        "openrouter",
+        "tunnel"
+      ]
+    },
+    "dsh": {
+      "stores": [
+        "openrouter",
+        "tunnel"
       ]
     }
   }

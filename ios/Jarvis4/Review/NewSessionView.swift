@@ -16,7 +16,7 @@ struct NewSessionView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var stores: [StoreView] = []
   @State private var picked: Set<String> = []
-  @State private var harness = "claude"
+  @State private var harness = "aviary"
   /// the harness was picked by hand: the default no longer moves it
   @State private var harnessPicked = false
   private let perm = "bypass" // the only start mode
@@ -29,12 +29,11 @@ struct NewSessionView: View {
   @State private var size = "medium"
   /// "" = the router's default region
   @State private var region = ""
-  /// "" = the router's default runner (aws | fly), fixed for the session's life
+  /// "" = the router's default runner (fabric | aws | fly), fixed for the session's life
   @State private var runner = ""
   @State private var repos: Set<String> = []
   @State private var repoDefaulted = false
   @State private var autoPause = true
-  @State private var apiProxy = false
   @State private var loaded = false
   @State private var loadError: String?
   @State private var busy: String?
@@ -44,21 +43,16 @@ struct NewSessionView: View {
   @State private var content: Set<String> = []
   /// the router's store rows (each key's writer): the keys sessions wrote into the stores Start unlocks are shown
   @State private var storeRows: [StoreRowDTO] = []
-  /// the Claude accounts (GET api/claude-accounts, rust/router/src/claudeaccounts.rs): the default pre-picked; the session keeps it
-  @State private var accounts: [JSON]?
-  @State private var account = ""
   /// on the kernel (Jarvis 4, no core): the router files a kernel-source approval; Start opens its page here
   @State private var kernelApproval: RouterClient.ApprovalDTO?
 
   static let defaultRepo = "DE0CH/claude-env"
   private var hidden: Set<String> { model.harnessHidden }
-  /// not the core's own, not a harness's, and not `claude`, the one shared login's old store (accounts replaced it)
   private var offered: [StoreView] { stores.filter { !$0.isCore && !hidden.contains($0.name) && $0.name != "claude" } }
-  /// the harnesses that run on a Claude account (policy/stores.json `claudeAccount`)
-  private var takesAccount: Bool { harness == "claude" || harness == "openclaw" || harness == "paseo-claude" }
   /// every sensitive store the session would get: picked here, or brought by the harness
   private var pickedSensitive: [String] { stores.filter { $0.sensitive && allStores.contains($0.name) }.map(\.name) }
-  private var models: [Choice] { model.models.filter { ($0.harness ?? "claude") == harness } }
+  private var models: [Choice] { model.models.filter { ($0.harness ?? "aviary") == harness } }
+  private var effectiveRunner: String { runner.isEmpty ? model.defaultRunner : runner }
   private var allStores: [String] { Array(picked.union(PinnedPolicy.stores(harness, router: model.policy))).sorted() }
   private var toUnlock: [String] { allStores.filter { n in stores.contains { $0.name == n && !$0.unlocked && !$0.empty } } }
   private var trimmedPrompt: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -72,7 +66,6 @@ struct NewSessionView: View {
       harnessStoresSection
       SessionWritesSection(writes: SessionWrites.from(storeRows, stores: toUnlock))
       harnessSection
-      accountSection
       reposSection
       contentSection
       modeSection
@@ -161,9 +154,12 @@ struct NewSessionView: View {
     }
   }
 
-  /// a new session starts on aviary (Deyao, 2026-11-13) where the router's policy offers it, else on Claude Code
+  /// a new session starts on aviary where offered, else the first offered harness in the policy
   private func defaultHarness() {
-    if !harnessPicked, model.policy["aviary"] != nil { harness = "aviary" }
+    guard !harnessPicked else { return }
+    if model.policy["aviary"] != nil { harness = "aviary" }
+    else if !model.policy.isEmpty, model.policy[harness] == nil,
+            let first = Harness.all.first(where: { model.policy[$0.id] != nil }) { harness = first.id }
   }
 
   @ViewBuilder private var harnessSection: some View {
@@ -172,28 +168,6 @@ struct NewSessionView: View {
         CheckRow(on: harness == h.id, id: "secure-harness-\(h.id)", action: { harness = h.id; harnessPicked = true }) {
           VStack(alignment: .leading) { Text(h.title); Text(h.sub).font(.footnote).foregroundStyle(Color.secondary) }
         }
-      }
-    }
-  }
-
-  @ViewBuilder private var accountSection: some View {
-    if takesAccount {
-      Section {
-        if let accounts {
-          if accounts.isEmpty { Text("No Claude account yet (Settings): the session starts logged out.").foregroundStyle(.secondary) }
-          ForEach(accounts, id: \.self) { a in
-            let store = a["store"].string ?? ""
-            CheckRow(on: account == store, id: "ns-account-\(store)", action: { account = store }) {
-              VStack(alignment: .leading) {
-                Text(store + (a["default"].bool == true ? " (default)" : ""))
-                Text([a["email"].text ?? "not signed in", a["needLogin"].bool == true ? "Re-login needed" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                  .font(.footnote).foregroundStyle(Color.secondary)
-              }
-            }
-          }
-        } else { ProgressView() }
-      } header: { Text("Claude account") } footer: {
-        Text(harness == "claude" ? "The session keeps this account; it shows up in that account's Claude app." : "The session keeps this account until you switch it.")
       }
     }
   }
@@ -228,7 +202,7 @@ struct NewSessionView: View {
     Section {
       LabeledContent("Permission mode", value: "bypass").accessibilityIdentifier("ns-permission-mode")
     } footer: {
-      Text("Every session starts with no prompts at all (--dangerously-skip-permissions). A running session can switch to auto.")
+      Text("Every session starts with full permissions (no approval prompts).")
     }
   }
 
@@ -238,17 +212,17 @@ struct NewSessionView: View {
         Picker("Model", selection: Binding(get: { modelId }, set: { modelPicked = true; modelId = $0 })) { ForEach(models) { m in Text(m.label ?? m.id).tag(m.id) } }
           .accessibilityIdentifier("ns-model")
       }
-      if !model.sizes.isEmpty {
-        Picker("Machine size", selection: $size) { ForEach(model.sizes) { s in Text("\(s.id.capitalized) · \(s.label ?? "")").tag(s.id) } }
-          .accessibilityIdentifier("ns-size")
-      }
       if !model.runners.isEmpty {
-        Picker("Runner", selection: Binding(get: { runner.isEmpty ? model.defaultRunner : runner }, set: { runner = $0 })) {
+        Picker("Runner", selection: Binding(get: { effectiveRunner }, set: { runner = $0 })) {
           ForEach(model.runners) { g in Text(g.label ?? g.id).tag(g.id) }
         }
         .accessibilityIdentifier("ns-runner")
       }
-      if !model.regions.isEmpty {
+      if effectiveRunner != "fabric", !model.sizes.isEmpty {
+        Picker("Machine size", selection: $size) { ForEach(model.sizes) { s in Text("\(s.id.capitalized) · \(s.label ?? "")").tag(s.id) } }
+          .accessibilityIdentifier("ns-size")
+      }
+      if effectiveRunner != "fabric", !model.regions.isEmpty {
         Picker("Region", selection: Binding(get: { region.isEmpty ? model.defaultRegion : region }, set: { region = $0 })) {
           ForEach(model.regions) { g in Text("\(g.label ?? g.id) · \(g.id)").tag(g.id) }
         }
@@ -257,10 +231,7 @@ struct NewSessionView: View {
       if !oneShot {
         Toggle("Auto-pause when idle", isOn: $autoPause).accessibilityIdentifier("ns-autopause")
       }
-      Toggle("API proxy", isOn: $apiProxy).accessibilityIdentifier("ns-apiproxy")
-    } header: { Text("Options") } footer: {
-      Text("API proxy: every Anthropic API call logged to ~/artifacts/api-log.")
-    }
+    } header: { Text("Options") }
   }
 
   @ViewBuilder private var startSection: some View {
@@ -315,10 +286,6 @@ struct NewSessionView: View {
     } catch { if !loaded { loadError = errText(error) } }
     if model.models.isEmpty { await model.loadLists() }
     contentStores = (try? await RouterClient.shared.contentStores()) ?? []
-    if let l = try? await RouterClient.shared.get("api/claude-accounts") {
-      accounts = l["accounts"].array
-      if account.isEmpty { account = l["default"].string ?? "" }
-    } else { accounts = [] }
     storeRows = (try? await RouterClient.shared.storeRows()) ?? []
     pickModel()
     defaultRepo()
@@ -337,9 +304,8 @@ struct NewSessionView: View {
       let attached = try await upload(rid)
       var body: [String: Any] = ["requestId": rid, "stores": want, "harness": harness, "permissionMode": perm, "label": title,
                                  "prompt": trimmedPrompt, "model": modelId, "size": size, "oneShot": oneShot,
-                                 "autoPause": !oneShot && autoPause, "repos": chosen.map(\.url).joined(separator: ","), "apiProxy": apiProxy]
+                                 "autoPause": !oneShot && autoPause, "repos": chosen.map(\.url).joined(separator: ",")]
       if !content.isEmpty { body["content"] = content.sorted() }
-      if takesAccount && !account.isEmpty { body["account"] = account }
       if !region.isEmpty && region != model.defaultRegion { body["region"] = region }
       if !runner.isEmpty && runner != model.defaultRunner { body["runner"] = runner }
       if !attached.isEmpty { body["attachments"] = ["uploadId": rid, "files": attached.map { ["name": $0.name] }] }
@@ -369,8 +335,8 @@ struct NewSessionView: View {
       _ = try Checks.onlyHarnessExtras(r, picked: want, pinnedHarness: PinnedPolicy.stores(harness, router: model.policy),
                                        sensitive: signedList.stores.filter(\.sensitive).map(\.name))
       // …and, with a core that vouches, exactly these settings: the cert carries them to the machine (DESIGN "Inputs")
-      try Checks.matchesSettings(r, .init(label: title, prompt: trimmedPrompt, model: modelId, repos: chosen.map(\.url), oneShot: oneShot, apiProxy: apiProxy,
-                                              attachments: attached, content: content.sorted(), claudeAccount: takesAccount ? account : ""))
+      try Checks.matchesSettings(r, .init(label: title, prompt: trimmedPrompt, model: modelId, repos: chosen.map(\.url), oneShot: oneShot, apiProxy: false,
+                                              attachments: attached, content: content.sorted(), claudeAccount: ""))
       // the stores the challenge carries that are locked now (fresh from the core): opened under the same Face ID
       let now = try await RouterClient.shared.stores()
       let locked = r.stores.filter { n in now.contains { $0.name == n && !$0.unlocked && !$0.empty } }

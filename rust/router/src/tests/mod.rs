@@ -1,5 +1,4 @@
 //! The router's tests (Go's router/*_test.go, one file each)
-mod accountswap;
 pub mod addstore;
 mod apicalls;
 mod archive;
@@ -9,9 +8,6 @@ mod backups;
 mod batch2;
 mod batches;
 mod budget;
-pub mod claudeaccounts;
-pub mod claudelogin;
-mod claudestores;
 mod content_drain;
 mod core_mq_sealed;
 mod db;

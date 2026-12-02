@@ -399,88 +399,8 @@ fn attention_dm() {
     tick(&mut d, now, &c);
     let a = tick(&mut d, t5, &c);
     assert!(
-        a.len() == 1 && a[0].text.contains("isn't running a live Claude session"),
+        a.len() == 1 && a[0].text.contains("isn't running a live agent session"),
         "dead: {a:?}"
-    );
-}
-
-/// the router never writes a login (Deyao, 2026-10-14); a session with a Claude account stuck on "Please run /login"
-/// gets "continue" once, after its pair is in step with its account's
-#[test]
-fn login_continue_only() {
-    let (c, now) = (DEFAULT_PILOT, GoTime::now());
-    let exp = ms(now.add(TD::hours(1)));
-    let stored = BTreeMap::from([
-        ("claude-a".to_string(), exp),
-        ("claude-b".to_string(), ms(now.add(-TD::minutes(1)))),
-    ]);
-    let mut d = running_with(
-        "s1",
-        Liveness {
-            auto_pause_off: true,
-            ..Default::default()
-        },
-    );
-    ses(&mut d, "s1").claude_account = "claude-a".into();
-    let st = |status: &str, creds: i64, auth: &str| {
-        Some(Registry {
-            status: status.into(),
-            creds_expires_at: creds,
-            auth_failed: auth.into(),
-            ..Default::default()
-        })
-    };
-    let pt = |d: &mut Persisted, at: GoTime| plan_tick(d, at, &stored, &c, &no, &noveto);
-    // behind the shared pair: nothing (the machine catches up by itself)
-    report(&mut d, "s1", now, st("busy", exp - 1, ""));
-    let a = pt(&mut d, now);
-    assert!(
-        !kinds(&a).contains("login"),
-        "a login action for a session behind: {a:?}"
-    );
-    // stuck while still behind: wait for its pair
-    report(&mut d, "s1", now, st("idle", 0, "u1"));
-    let a = pt(&mut d, now);
-    assert!(
-        !kinds(&a).contains("login"),
-        "continue before the pair caught up: {a:?}"
-    );
-    // in step and stuck: "continue", once per error
-    report(&mut d, "s1", now, st("idle", exp, "u1"));
-    let a = pt(&mut d, now);
-    assert!(
-        a.len() == 1 && a[0].kind == "login" && a[0].repair == "u1",
-        "continue: {a:?}"
-    );
-    assert!(
-        !kinds(&pt(&mut d, now.add(TD::minutes(1)))).contains("login"),
-        "continued while the first is under way"
-    );
-    lv(&mut d, "s1").login_busy_at = GoTime::default();
-    assert!(
-        !kinds(&pt(&mut d, now.add(TD::hours(1)))).contains("login"),
-        "continued the same error twice"
-    );
-    // its account's pair itself expired: nothing
-    report(&mut d, "s1", now, st("idle", exp, "u2"));
-    ses(&mut d, "s1").claude_account = "claude-b".into();
-    assert!(
-        !kinds(&pt(&mut d, now)).contains("login"),
-        "acted on an expired account pair"
-    );
-    // no Claude account: no login at all, nothing to continue
-    let mut d2 = running_with(
-        "s2",
-        Liveness {
-            auto_pause_off: true,
-            ..Default::default()
-        },
-    );
-    report(&mut d2, "s2", now, st("idle", exp, "u3"));
-    let a = pt(&mut d2, now);
-    assert!(
-        !kinds(&a).contains("login"),
-        "a session without a Claude account: {a:?}"
     );
 }
 

@@ -94,21 +94,8 @@ impl Router {
                     .ok_or_else(|| anyhow!("no harness claude in the policy"))?
             }
         };
-        // the record's stores, less the shared login's old store (its account comes as the account)
-        let kept: Vec<String> = rec
-            .session
-            .stores
-            .iter()
-            .flatten()
-            .filter(|n| n.as_str() != crate::claudeaccounts::LEGACY_CLAUDE_STORE)
-            .cloned()
-            .collect();
+        let kept: Vec<String> = rec.session.stores.iter().flatten().cloned().collect();
         let stores = self.with_harness_stores(&kept, &h.stores)?;
-        let mut named = rec.session.claude_account.clone(); // the account it ran on, while it exists; else the default
-        if self.accounts().hub(&named).is_none() {
-            named.clear();
-        }
-        let account = self.accounts().resolve(&named, h.claude_account)?;
         let sid = format!("s{}", crate::util::rand_id());
         let dir = self.restores_dir(&sid);
         crate::util::mkdir_all_0700(&dir)?;
@@ -170,7 +157,6 @@ impl Router {
             size: rec.session.size.clone(),
             harness: rec.session.harness.clone(),
             stores: Some(stores),
-            claude_account: account,
             repos: rec.session.repos.clone(),
             request_id: request_id.into(),
             restore_from: record_id.into(),

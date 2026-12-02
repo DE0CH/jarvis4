@@ -6,13 +6,9 @@ enum Fmt {
     "mad": "Madrid", "iad": "Virginia", "ord": "Chicago", "sjc": "San Jose", "lax": "Los Angeles", "sin": "Singapore", "nrt": "Tokyo",
     "hkg": "Hong Kong", "syd": "Sydney"]
   static let busyLabel: [String: String] = ["starting": "Starting…", "restarting": "Restarting…", "pausing": "Pausing…", "destroying": "Destroying…", "mode": "Switching mode…",
-                                              "upgrading": "Upgrading…", "upgrade": "Upgrading…", "growing-disk": "Adding disk…", "disk": "Adding disk…", "account": "Switching account…"]
+                                              "upgrading": "Upgrading…", "upgrade": "Upgrading…", "growing-disk": "Adding disk…", "disk": "Adding disk…"]
   /// the More disk job's steps (rust/router/src/disk.rs), as the busy label
   static let diskPhase: [String: String] = ["extending": "Adding disk…", "snapshotting": "Snapshotting…", "resuming": "Resuming…"]
-  /// a Claude account switch's steps (rust/router/src/accountswap.rs), as the busy label
-  static let accountPhase: [String: String] = ["starting": "Switching account…", "switching": "Switching account…", "taking the login": "Taking the login…",
-                                               "checking the account": "Checking the account…", "Remote Control": "Bringing Remote Control back…",
-                                               "restarting Claude": "Restarting Claude…", "delivering continue": "Typing “continue”…"]
   /// "Upgrade to Large (8 GB)"; past the named sizes, which are named by their memory ("16gb"), "Upgrade to 16 GB"
   /// (rust/router/src/sizes.rs: every next size doubles the memory)
   static func upgradeTitle(_ a: MemAlert) -> String {
@@ -85,14 +81,12 @@ enum Fmt {
 /// the harnesses a session can run (session image), as the New session page offers them
 struct Harness: Identifiable, Equatable {
   let id: String, title: String, sub: String
-  /// aviary first: a new session starts on it (Deyao, 2026-11-13; the router's defaultHarness)
+  /// aviary first: a new session starts on it (the router's defaultHarness)
   static let all = [
     Harness(id: "aviary", title: "Antigravity · aviary", sub: "Gemini 4 Neon or OpenRouter · chat.deyaochen.com"),
-    Harness(id: "claude", title: "Claude Code", sub: "Claude subscription · Claude app"),
-    Harness(id: "opencode", title: "OpenCode · OpenRouter", sub: "Paseo app + web UI"),
-    Harness(id: "openclaw", title: "claw-code · OpenClaw", sub: "Claude subscription · OpenClaw app + Control UI"),
-    Harness(id: "paseo-claude", title: "Claude Code · Paseo", sub: "Claude subscription · Paseo app + web UI"),
     Harness(id: "antigravity", title: "Antigravity CLI · Gemini", sub: "Gemini 4 Neon on Google AI Ultra · Antigravity Remote Control dashboard"),
+    Harness(id: "opencode", title: "OpenCode · OpenRouter", sub: "Paseo app + web UI"),
+    Harness(id: "dsh", title: "DeepSeek Harness · OpenRouter", sub: "DeepSeek V4 on DeepSeek's endpoint · web UI"),
   ]
   /// what an approval page says for a signed harness (a task line names its template)
   static func name(_ h: String) -> String {
@@ -107,9 +101,8 @@ struct Holder: Identifiable, Equatable {
   static let all = [
     Holder(id: "terminal", title: "Terminal", sub: "Read the session's screen and type into it", symbol: "terminal"),
     Holder(id: "status", title: "Status", sub: "Read the screen, press Escape on a prompt left waiting, answer the model-switch dialog", symbol: "waveform.path.ecg"),
-    Holder(id: "login", title: "Login repair", sub: "Write fresh Claude credentials into the session and send “continue”", symbol: "key"),
     Holder(id: "archive", title: "Archive check", sub: "List uncommitted and unpushed work before a destroy", symbol: "archivebox"),
-    Holder(id: "remote", title: "Remote page", sub: "Read the web UI's link and the pairing offer or gateway token (OpenCode, OpenClaw)", symbol: "link"),
+    Holder(id: "remote", title: "Remote page", sub: "Read the web UI's link and pairing offer", symbol: "link"),
   ]
   static func title(_ h: String) -> String { all.first { $0.id == h }?.title ?? h }
   static func sub(_ h: String) -> String { all.first { $0.id == h }?.sub ?? "a router feature" }

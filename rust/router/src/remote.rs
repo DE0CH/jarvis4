@@ -39,10 +39,7 @@ use std::time::{Duration, Instant};
 pub const REMOTE_HOLDER: &str = "remote";
 
 pub fn remote_harness(h: &str) -> bool {
-    matches!(
-        h,
-        "opencode" | "openclaw" | "paseo-claude" | "aviary" | "dsh" | "antigravity"
-    )
+    matches!(h, "opencode" | "aviary" | "dsh" | "antigravity")
 }
 
 /// A dsh session's link is the persistent dsh web UI (DE0CH/deyao-ai dsh-web), which reaches the session's origin
@@ -273,7 +270,7 @@ impl Router {
             return write_error(
                 w,
                 400,
-                "harness must be openclaw, opencode, paseo-claude, paseo, aviary, dsh or antigravity",
+                "harness must be opencode, paseo, aviary, dsh or antigravity",
             );
         }
         let matches = |h: &str| h == harness || (harness == "paseo" && paseo_harness(h));
@@ -308,7 +305,6 @@ impl Router {
                         o.insert("state".into(), json!(s.state));
                         o.insert("model".into(), json!(s.model));
                         o.insert("harness".into(), json!(s.harness));
-                        o.insert("account".into(), json!(s.claude_account));
                         if s.state != "started" || s.machine_id.is_empty() {
                             return Value::Object(o);
                         }
@@ -354,14 +350,7 @@ impl Router {
                 .collect()
         });
         w.set_header("Cache-Control", "no-store");
-        // `accounts`: the Claude accounts a session's model can run on, for a front end that offers them beside the
-        // models (hermit-jarvis: the chat's model menu, one entry "Opus 5.5 · chendeyao-uk" per account); the other
-        // apps ignore it
-        write_json(
-            w,
-            200,
-            &json!({"sessions": out, "accounts": self.accounts().chat_rows()}),
-        );
+        write_json(w, 200, &json!({"sessions": out}));
     }
 }
 
@@ -372,11 +361,7 @@ pub fn register_remote(reg: &mut Registrar) {
             return write_error(w, 404, "no such session");
         };
         if !remote_harness(&s.harness) {
-            return write_error(
-                w,
-                400,
-                "only Paseo, OpenClaw, dsh and aviary sessions have a remote here — a Claude session is in the Claude app",
-            );
+            return write_error(w, 400, "this harness does not have a remote page");
         }
         if s.state != "started" || s.machine_id.is_empty() {
             return write_error(w, 409, &format!("session is {}", s.state));

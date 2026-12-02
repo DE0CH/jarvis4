@@ -737,9 +737,9 @@ fn steps(root: &Path, w: &Path, token: &str, cl: &Arc<Mutex<Cleanup>>) -> Result
     fs::write(
         &policy,
         if aviary() {
-            r#"{"harnesses":{"aviary":{"stores":["aviary-gw"],"claudeAccount":true}}}"#
+            r#"{"harnesses":{"aviary":{"stores":["aviary-gw"]}}}"#
         } else {
-            r#"{"harnesses":{"claude":{"stores":[],"claudeAccount":true},"opencode":{"stores":[]}}}"#
+            r#"{"harnesses":{"aviary":{"stores":[]},"opencode":{"stores":[]}}}"#
         },
     )?;
     let fly = |args: &[&str]| {

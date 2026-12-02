@@ -437,7 +437,7 @@ fn setup_sessions_and_requests() {
         .inbox_item(out["id"].as_str().unwrap_or_default())
         .unwrap_or_default();
     assert!(
-        it.caller_text == "Claude (setup session)" && it.call.path == "/setup/requests/repo/add",
+        it.caller_text == "Setup session" && it.call.path == "/setup/requests/repo/add",
         "{it:?}"
     );
 }

@@ -313,14 +313,13 @@ func sse(w io.Writer, typ string, data any) {
 	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", typ, b)
 }
 
-// sessionModel: the model the run's session starts on (E2E_MODEL): by default the catalog's aviary model
-// (hermit-jarvis's test settings.json starts the conversation on its default Claude model at 1M context); an
-// OpenRouter one (aviary/z-ai/glm-5.3) sends the agent's turns to the stand-in OpenRouter.
+// sessionModel: the model the run's session starts on (E2E_MODEL): by default an OpenRouter model
+// (aviary/z-ai/glm-5.3) so the agent's turns go to the stand-in OpenRouter.
 func sessionModel() string {
 	if m := os.Getenv("E2E_MODEL"); m != "" {
 		return m
 	}
-	return "aviary/gemini-4-neon"
+	return "aviary/z-ai/glm-5.3"
 }
 
 // openRouterKey: the OPENROUTER_API of the run's store, which only the stand-in OpenRouter takes.
@@ -782,11 +781,6 @@ func main() {
 		}
 	}
 	must("POST", router+"/api/kernel/secrets/unlock/finish", map[string]any{"pending": ub.Pending, "shares": shares}, nil)
-
-	step("a Claude account with a fake login (its token reaches only the stand-in model)")
-	must("POST", router+"/api/claude-accounts", map[string]any{"name": "e2e"}, nil)
-	must("POST", router+"/peer/claude-login", map[string]any{"credentials": `{"claudeAiOauth": {"accessToken": "e2e-fake-access", "refreshToken": "e2e-fake-refresh", "expiresAt": 4102444800000, "scopes": ["user:inference"], "subscriptionType": "max"}}`,
-		"account": `{"oauthAccount":{"accountUuid":"e2e-account","emailAddress":"e2e@example.com"}}`, "relogin": true}, nil)
 
 	step("a session with the harness aviary and a first prompt with a screenshot attached; the phone signs its source")
 	shot := "e2e-shot-" + token + ".png"

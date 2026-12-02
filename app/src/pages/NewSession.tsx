@@ -6,7 +6,7 @@
 // signed config names each one's sha256 + size, and the machine takes only those bytes.
 import { useEffect, useRef, useState } from "react";
 import { Image, Platform, Pressable, View } from "react-native";
-import { api, newId, uploadFile, accountHarnesses, loadClaudeAccounts, CORE_STORE, DEPLOY_KEY_TOKEN_STORE, LEGACY_CLAUDE_STORE, harnessStoreSet, type ClaudeAccounts } from "../lib/api";
+import { api, newId, uploadFile, CORE_STORE, DEPLOY_KEY_TOKEN_STORE, harnessStoreSet } from "../lib/api";
 import { useStore, loadStores, refresh, settle, toast, failed } from "../lib/store";
 import { Badge, BadgeList, Button, CheckTiles, Flex, FoldLine, Lbl, Muted, P, Pill, RadioTiles, Row, Rows, Segmented, Setting, Settings, Spinner, Text, TextArea, TextField } from "../ui/kit";
 import { BtnLabel } from "../ui/bits";
@@ -63,14 +63,12 @@ function Attachments({ items, add, remove, disabled }: { items: Picked[]; add: (
 }
 const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(0)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
 
-// aviary first: a new session starts on it (Deyao, 2026-11-13; the router's defaultHarness)
+// aviary first: a new session starts on it (the router's defaultHarness)
 const HARNESSES = [
   { value: "aviary", title: "Antigravity · aviary", sub: "Gemini 4 Neon or OpenRouter · chat.deyaochen.com" },
-  { value: "claude", title: "Claude Code", sub: "Claude subscription · Claude app" },
-  { value: "opencode", title: "OpenCode · OpenRouter", sub: "Paseo app + web UI" },
-  { value: "openclaw", title: "claw-code · OpenClaw", sub: "Claude subscription · OpenClaw app + Control UI" },
-  { value: "paseo-claude", title: "Claude Code · Paseo", sub: "Claude subscription · Paseo app + web UI" },
   { value: "antigravity", title: "Antigravity CLI · Gemini", sub: "Gemini 4 Neon on Google AI Ultra · Antigravity Remote Control dashboard" },
+  { value: "opencode", title: "OpenCode · OpenRouter", sub: "Paseo app + web UI" },
+  { value: "dsh", title: "DeepSeek Harness", sub: "DeepSeek API · direct CLI" },
 ];
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 // what each runner means for the session (docs/PLAN-aws.md)
@@ -82,31 +80,25 @@ export function NewSession() {
   // every store is offered, sensitive ones marked (never pre-picked); not the core's own store (it never goes to a
   // session), the deploy-key token's store (only a deploy-key call opens it), nor a harness's (they come with it)
   const hidden = harnessStoreSet(useStore((s) => s.policy));
-  const plain = stores.items.filter((s) => s.name !== CORE_STORE && s.name !== DEPLOY_KEY_TOKEN_STORE && s.name !== LEGACY_CLAUDE_STORE && !hidden.has(s.name));
+  const plain = stores.items.filter((s) => s.name !== CORE_STORE && s.name !== DEPLOY_KEY_TOKEN_STORE && !hidden.has(s.name));
   const isSensitive = (n: string) => stores.items.some((s) => s.name === n && s.sensitive);
   const [picked, setPicked] = useState<string[]>([]);
   const touched = useRef(false);
   useEffect(() => { if (!touched.current) setPicked(plain.some((s) => s.name === "default" && !s.sensitive) ? ["default"] : []); }, [plain.map((s) => s.name).join(",")]);
-  const [model, setModel] = useState(""), [size, setSize] = useState("medium"), [harness, setHarnessState] = useState("claude");
-  // a new session starts on aviary (Deyao, 2026-11-13) where the router's policy offers it, until one is picked by hand
-  const harnessTouched = useRef(false), hasAviary = useStore((s) => "aviary" in s.policy);
-  const setHarness = (h: string) => { harnessTouched.current = true; setHarnessState(h); };
-  useEffect(() => { if (!harnessTouched.current && hasAviary) setHarnessState("aviary"); }, [hasAviary]);
+  const [model, setModel] = useState(""), [size, setSize] = useState("medium"), [harness, setHarness] = useState("aviary");
   // the Fly region its machines run in (rust/router/src/regions.rs); the router's default until another is picked
   const [region, setRegion] = useState("");
-  // where its machines run (rust/router/src/awsrunner.rs): AWS (one EC2 instance each) or Fly; the router's default until
+  // where its machines run (rust/router/src/awsrunner.rs): fabric, AWS, or Fly; the router's default until
   // another is picked, fixed for the session's life
   const [runner, setRunner] = useState("");
+  const effectiveRunner = runner || defaultRunner;
+  const isFabric = effectiveRunner === "fabric";
   // the models of the chosen harness (the router swaps a model of another harness for that harness's default)
-  const models = MODELS.filter((m) => (m.harness || "claude") === harness);
+  const models = MODELS.filter((m) => (m.harness || "aviary") === harness);
   // the router's default for the harness until a model is picked by hand (lib/newsession.ts)
   const modelPicked = useRef(false), modelDefault = useStore((s) => s.modelDefaults[harness]);
   const pickModel = (id: string) => { modelPicked.current = true; setModel(id); };
   useEffect(() => { setModel((m) => formModel(m, modelPicked.current, models.map((x) => x.id), modelDefault)); }, [harness, models.map((m) => m.id).join(","), modelDefault]);
-  // the Claude account (rust/router/src/claudeaccounts.rs): the default pre-picked; fixed for the session's life
-  const [accounts, setAccounts] = useState<ClaudeAccounts | null>(null), [account, setAccount] = useState("");
-  useEffect(() => { loadClaudeAccounts().then((a) => { setAccounts(a); setAccount((cur) => cur || a.default); }, () => setAccounts({ default: "", accounts: [] })); }, []);
-  const takesAccount = accountHarnesses.has(harness);
   const [label, setLabel] = useState(""), [prompt, setPrompt] = useState("");
   // one-shot: the session runs its prompt, then is archived and destroyed by itself (never auto-paused)
   const [mode, setMode] = useState("session"), [autoPause, setAutoPause] = useState<string[]>(["on"]);
@@ -114,7 +106,7 @@ export function NewSession() {
   // repos from Settings → Repos, each with its deploy key in its own store (github-<repo>): picking a repo also
   // picks its store, sensitive or not (a sensitive one, e.g. github-jarvis2, joins the warning below)
   const repoList = useStore((s) => s.state.repos) || [];
-  const [repos, setRepos] = useState<string[]>([]), [apiProxy, setApiProxy] = useState<string[]>([]);
+  const [repos, setRepos] = useState<string[]>([]);
   // DE0CH/claude-env comes pre-selected once the repo list is in (Deyao, 2026-10-12), as in the iPhone app
   const repoDefaulted = useRef(false);
   useEffect(() => {
@@ -171,9 +163,9 @@ export function NewSession() {
     if (!canStart) return;
     const chosen = repoList.filter((r) => repos.includes(r.name));
     const withRepos = [...new Set([...picked, ...repoStores(chosen)])];
-    const body = { requestId: requestId.current, label: label.trim(), prompt: prompt.trim(), model, permissionMode: "bypass", size, harness, stores: withRepos, oneShot, autoPause: !oneShot && autoPause.includes("on"),
-      repos: chosen.map((r) => r.url).join(","), apiProxy: apiProxy.includes("on"), ...(content.length ? { content } : {}),
-      ...(takesAccount && account ? { account } : {}), ...(region && region !== defaultRegion ? { region } : {}),
+    const body = { requestId: requestId.current, label: label.trim(), prompt: prompt.trim(), model, permissionMode: "bypass", ...(isFabric ? {} : { size }), harness, stores: withRepos, oneShot, autoPause: !oneShot && autoPause.includes("on"),
+      repos: chosen.map((r) => r.url).join(","), ...(content.length ? { content } : {}),
+      ...(!isFabric && region && region !== defaultRegion ? { region } : {}),
       ...(runner && runner !== defaultRunner ? { runner } : {}) };
     try {
       const attachments = await upload();
@@ -194,16 +186,16 @@ export function NewSession() {
   const storeTile = (s: (typeof plain)[number]) => ({ value: s.name, title: s.name, right: s.sensitive || s.empty || !s.unlocked
     ? <>{s.sensitive && <Pill kind="bad">sensitive</Pill>}{s.empty && <Pill kind="dim">empty</Pill>}{!s.unlocked && <Pill kind="dim">locked</Pill>}</> : undefined });
   const moreSummary = [
-    takesAccount && account ? account.replace(/^claude-/, "") : "",
-    RUNNERS.find((g) => g.id === (runner || defaultRunner))?.label || "", REGIONS.find((g) => g.id === (region || defaultRegion))?.label || "",
-    oneShot ? "" : autoPause.includes("on") ? "auto-pause" : "no auto-pause", apiProxy.includes("on") ? "API proxy" : "", ...content,
+    RUNNERS.find((g) => g.id === effectiveRunner)?.label || "",
+    !isFabric ? REGIONS.find((g) => g.id === (region || defaultRegion))?.label || "" : "",
+    oneShot ? "" : autoPause.includes("on") ? "auto-pause" : "no auto-pause", ...content,
   ].filter(Boolean).join(", ");
   return (
     <Page title="New session" onSubmit={canStart ? start : undefined}
       right={<Button id="ns-start" disabled={!canStart} onPress={start}>{busy ? <><Spinner /><BtnLabel>{busy}</BtnLabel></> : "Start"}</Button>}>
       <Segmented id="ns-mode" value={mode} onChange={setMode} items={[["session", "Session"], ["oneshot", "One-shot"]]} />
       <Lbl>{oneShot ? "Prompt" : "First prompt (optional)"}</Lbl>
-      <TextArea id="ns-prompt" rows={3} autoCapitalize="sentences" placeholder={oneShot ? "The one job for this session. Claude runs it, then the session is archived and destroyed." : "Typed into the session as its first message once it is up."} value={prompt} onChangeText={setPrompt} />
+      <TextArea id="ns-prompt" rows={3} autoCapitalize="sentences" placeholder={oneShot ? "The one job for this session. The agent runs it, then the session is archived and destroyed." : "Typed into the session as its first message once it is up."} value={prompt} onChangeText={setPrompt} />
       {Platform.OS === "web" && <View style={{ marginTop: 8 }}><Attachments items={images} add={addImages} remove={removeImage} disabled={!!busy} /></View>}
       {oneShot && <Muted mt={1}>Needs a prompt.</Muted>}
       <Lbl>Session title (optional)</Lbl>
@@ -235,19 +227,13 @@ export function NewSession() {
         {models.length > 0 && <Setting id="ns-row-model" label="Model" open={open === "model"} onToggle={() => toggle("model")} summary={models.find((m) => m.id === model)?.label || model}>
           <RadioTiles id="ns-model" value={model} onChange={pickModel} options={models.map((m) => ({ value: m.id, title: m.label || m.id, sub: m.id }))} />
         </Setting>}
-        {SIZES.length > 0 && <Setting id="ns-row-size" label="Machine" open={open === "size"} onToggle={() => toggle("size")} summary={[cap(size), SIZES.find((z) => z.id === size)?.label].filter(Boolean).join(", ")}>
+        {!isFabric && SIZES.length > 0 && <Setting id="ns-row-size" label="Machine" open={open === "size"} onToggle={() => toggle("size")} summary={[cap(size), SIZES.find((z) => z.id === size)?.label].filter(Boolean).join(", ")}>
           <RadioTiles id="ns-size" value={size} onChange={setSize} options={SIZES.map((z) => ({ value: z.id, title: cap(z.id), sub: z.label }))} />
         </Setting>}
         <Setting id="ns-row-more" label="More" open={open === "more"} onToggle={() => toggle("more")} summary={<P size={2} color="gray" lines={1}>{moreSummary}</P>}>
-          {takesAccount && <><Lbl mt={1}>Claude account</Lbl>
-            {accounts === null ? <Flex gap={2} align="center"><Spinner /><Muted>Loading Claude accounts…</Muted></Flex>
-              : accounts.accounts.length ? <RadioTiles id="ns-account" min={280} max={2} value={account} onChange={setAccount} options={accounts.accounts.map((a) => ({ value: a.store, title: a.store + (a.default ? " (default)" : ""),
-                  sub: [a.email || "not signed in", a.needLogin ? "Re-login needed" : ""].filter(Boolean).join(" · ") }))} />
-              : <Muted>No Claude account yet (Settings → Claude accounts): the session starts logged out.</Muted>}
-            <Muted mt={1}>{harness === "claude" ? "The session keeps this account; it shows up in that account's Claude app." : "The session keeps this account until you switch it."}</Muted></>}
-          {RUNNERS.length > 0 && <><Lbl mt={takesAccount ? 4 : 1}>Runner</Lbl>
-            <RadioTiles id="ns-runner" min={280} max={2} value={runner || defaultRunner} onChange={setRunner} options={RUNNERS.map((g) => ({ value: g.id, title: g.label || g.id, sub: RUNNER_SUB[g.id] || g.id }))} /></>}
-          {REGIONS.length > 0 && <><Lbl>Region</Lbl>
+          {RUNNERS.length > 0 && <><Lbl mt={1}>Runner</Lbl>
+            <RadioTiles id="ns-runner" min={280} max={2} value={effectiveRunner} onChange={setRunner} options={RUNNERS.map((g) => ({ value: g.id, title: g.label || g.id, sub: RUNNER_SUB[g.id] || g.id }))} /></>}
+          {!isFabric && REGIONS.length > 0 && <><Lbl>Region</Lbl>
             <RadioTiles id="ns-region" value={region || defaultRegion} onChange={setRegion} options={REGIONS.map((g) => ({ value: g.id, title: g.label || g.id, sub: g.id }))} /></>}
           <Lbl>Content stores</Lbl>
           {contentList === null ? <Flex gap={2} align="center"><Spinner /><Muted>Loading content stores…</Muted></Flex>
@@ -255,8 +241,6 @@ export function NewSession() {
             : <Muted>No content stores (the Content tab).</Muted>}
           {!oneShot && <><Lbl>Idle</Lbl>
             <CheckTiles id="ns-autopause" min={280} max={2} value={autoPause} onChange={setAutoPause} options={[{ value: "on", title: "Auto-pause when idle", sub: "After 1 h with nothing running" }]} /></>}
-          <Lbl>API proxy</Lbl>
-          <CheckTiles id="ns-apiproxy" min={280} max={2} value={apiProxy} onChange={setApiProxy} options={[{ value: "on", title: "API proxy", sub: "Logs Anthropic API traffic to ~/artifacts/api-log" }]} />
         </Setting>
       </Settings>
       {sensitivePicked.length > 0 && <Rows mt={2} id="ns-sensitive-warning">

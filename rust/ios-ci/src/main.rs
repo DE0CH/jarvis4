@@ -359,7 +359,7 @@ fn standins(w: &Path) -> Result<()> {
     fs::create_dir_all(w.join("web"))?;
     fs::write(
         w.join("policy.json"),
-        r#"{"harnesses":{"claude":{"stores":["claude-login"]}}}"#,
+        r#"{"harnesses":{"antigravity":{"stores":["antigravity-auth"]}}}"#,
     )?;
     let db = fresh_db(&root, "router_standins")?;
     let port: u16 = std::env::var("ROUTER_PORT")

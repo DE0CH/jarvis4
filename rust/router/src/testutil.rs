@@ -745,10 +745,9 @@ impl Rig {
     pub fn with(f: impl FnOnce(&mut Config)) -> Rig {
         let policy = crate::policy::Policy {
             harnesses: [(
-                "claude".to_string(),
+                "aviary".to_string(),
                 crate::policy::HarnessPolicy {
                     stores: vec!["tunnel".into()],
-                    ..Default::default()
                 },
             )]
             .into_iter()
@@ -812,9 +811,9 @@ impl Rig {
                     id: "s1".into(),
                     state: "paused".into(),
                     created: jarvis_go::GoTime::from_unix(RIG_T0),
-                    harness: "claude".into(),
-                    stores: Some(vec!["claude".into(), "default".into()]),
-                    model: "claude-opus-5-5".into(),
+                    harness: "aviary".into(),
+                    stores: Some(vec!["default".into()]),
+                    model: "aviary/gemini-4-neon".into(),
                     size: "medium".into(),
                     permission_mode: "auto".into(),
                     repos: "https://github.com/DE0CH/x".into(),

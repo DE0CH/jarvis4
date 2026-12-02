@@ -5,7 +5,6 @@
 
 #[macro_use]
 pub mod util;
-pub mod accountswap;
 pub mod actions;
 pub mod apicalls;
 pub mod archive;
@@ -23,9 +22,6 @@ pub mod bootfailed;
 pub mod budget;
 pub mod carry;
 pub mod claimdevice;
-pub mod claudeaccounts;
-pub mod claudelogin;
-pub mod claudestores;
 pub mod content;
 pub mod core;
 pub mod corechange;
@@ -41,6 +37,7 @@ pub mod failures;
 pub mod features;
 pub mod flows;
 pub mod flyorgs;
+pub mod geminiusage;
 pub mod grants;
 pub mod handover;
 pub mod harness;
@@ -81,7 +78,6 @@ pub mod policy;
 pub mod procstat;
 pub mod regions;
 pub mod registry;
-pub mod relogin;
 pub mod remote;
 pub mod repos;
 pub mod restore;
@@ -322,7 +318,6 @@ fn main() {
             "stopping with {n} job(s) running: another replica carries them on once their lease lapses"
         );
     }
-    r.drain_logins(Duration::from_secs(20));
     if let Some(l) = r.lines() {
         l.flush(); // linestate.rs: the newest line state into the bucket before the router goes
     }

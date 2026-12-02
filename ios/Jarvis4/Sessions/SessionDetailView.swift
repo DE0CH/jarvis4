@@ -66,10 +66,9 @@ private struct SessionDetailList: View {
         }
         .accessibilityIdentifier("status-\(m.id)")
         if let info = autoPauseInfo { LabeledContent(info.label, value: info.value).accessibilityIdentifier("autopause-\(m.id)") }
-        if m.authFailed { ErrorRow(text: "Claude login failed") }
+        if m.authFailed { ErrorRow(text: "Agent login failed") }
         if let e = m.error, m.lost == nil { ErrorRow(text: e, id: "session-error") }
         if m.state == "failed", let f = m.failedAt { LabeledContent("Failed", value: Fmt.past(f)).accessibilityIdentifier("failed-at-\(m.id)") }
-        if busy == nil, m.wakeKind == "account", m.wakePhase == "failed" { ErrorRow(text: "Account switch failed: " + (m.wakeError ?? "no reason given"), id: "account-failed") }
         if let rp = m.resumePrompt {
           VStack(alignment: .leading, spacing: 2) {
             Label(m.state == "paused" ? "Queued for the next resume" : "Queued until it is up", systemImage: "text.bubble").font(.footnote).foregroundStyle(.secondary)
@@ -168,6 +167,9 @@ private struct SessionDetailList: View {
           }
         }
         // read only, kept for the session's life: beside the terminal, in every state
+        if m.hasRemote && (m.state == "started" || m.state == "initialising") {
+          NavigationLink(value: SessionRoute.terminal) { Label("Terminal", systemImage: "terminal") }.accessibilityIdentifier("term-\(m.id)")
+        }
         NavigationLink(value: SessionRoute.log) { Label("Log", systemImage: "doc.plaintext") }.accessibilityIdentifier("log-\(m.id)")
         if !["approval", "destroying"].contains(m.state) {
           NavigationLink(value: SessionRoute.grants) { Label("Grants", systemImage: "checkmark.shield") }.accessibilityIdentifier("grants-\(m.id)")
@@ -182,7 +184,6 @@ private struct SessionDetailList: View {
         let own = m.stores(policy: model.policy)
         LabeledContent("Stores", value: own.isEmpty ? "none" : own.joined(separator: ", "))
         LabeledContent("Harness", value: Fmt.harness(m.harness))
-        if let acct = m.claudeAccount { LabeledContent("Claude account", value: acct).accessibilityIdentifier("session-claude-account") }
         if let mo = m.model { LabeledContent("Model", value: model.models.first { $0.id == mo }?.label ?? mo) }
         LabeledContent("Permission mode", value: m.permissionMode == "bypass" ? "bypass (no prompts)" : "auto")
         if let r = m.region { LabeledContent("Region", value: Fmt.region[r] ?? r) }
@@ -264,7 +265,7 @@ private struct MemAlertSection: View {
     } header: {
       Label("Memory", systemImage: "memorychip")
     } footer: {
-      if a.nextSize != nil { Text("Upgrade stops Claude and everything it runs, then brings the same conversation back on the bigger machine" + (a.nextGuest.map { " (\($0))" } ?? "") + ".") }
+      if a.nextSize != nil { Text("Upgrade stops the agent and everything it runs, then brings the same conversation back on the bigger machine" + (a.nextGuest.map { " (\($0))" } ?? "") + ".") }
     }
   }
 }

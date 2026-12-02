@@ -73,6 +73,7 @@ pub fn register_features(reg: &mut Registrar) {
     crate::timemachine::register_time_machine(reg); // a fabric session waits frozen (before the /m/api/ catch-all)
     crate::watches::register_watches(reg); // conditional wakeups
     crate::livetail::register_live_tail(reg); // a session's tail now (before the /m/api/ catch-all)
+    crate::geminiusage::register_gemini_usage(reg); // Gemini quota usage & token push (before the /m/api/ catch-all)
     crate::sessionapi::register_session_api(reg); // wakeups, crons, /m/api
     crate::jarvis1import::register_jarvis1_import(reg); // paused Jarvis 1 sessions as new lines
     crate::archive::register_archive(reg); // archive.rs, restore.rs (budget.rs needs no routes: /api/state)
@@ -86,7 +87,6 @@ pub fn register_features(reg: &mut Registrar) {
     crate::runners::register_runners(reg); // Hetzner runners, each its session's (before the /m/api/ catch-all)
     crate::machines::register_machines(reg); // every Fly machine of the app; Destroy for one with no session
     crate::content::register_content(reg); // content stores (Storage Box folders) for the app and the sessions
-    crate::claudelogin::register_claude_login(reg); // the Claude login, its refresh, Re-login, the usage quota
     crate::devices::register_devices(reg); // pairing Deyao's OpenClaw/Paseo apps, /api/remotes, Start
     crate::supervisorlog::register_supervisor_log(reg); // the machines' supervisor logs
     crate::awslogs::register_machine_output(reg); // the AWS machines' output, to Grafana
@@ -120,7 +120,6 @@ impl Router {
         go(self, |r| r.tasks_loop()); // tasks.rs: daily schedules, runs, pausing finished task lines
         go(self, |r| r.input_log_loop()); // vouch.rs: the core's input log onto the volume
         go(self, |r| r.core_change_loop()); // corechange.rs: a new core → the earlier core's paused sessions go
-        go(self, |r| r.login_loop()); // claudelogin.rs: refresh the Claude logins
         go(self, |r| r.vol_sweep_loop()); // volsweep.rs: delete leftover session volumes (DECISIONS 195)
         go(self, |r| r.aws_list_loop()); // awsrunner.rs: the AWS machines, for the gateways' peers
         go(self, |r| r.aws_log_loop()); // awslogs.rs: the AWS machines' log lines to the shipper

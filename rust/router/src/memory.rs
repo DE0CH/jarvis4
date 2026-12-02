@@ -223,7 +223,7 @@ pub fn upgraded_text(from: &str, to: &str) -> String {
         "Jarvis: this session ran out of memory and was moved from a {} to a {} machine. ",
         size_text(from),
         size_text(to)
-    ) + "To free memory for the move, every process of the old machine was stopped: Claude itself, background jobs, builds, dev servers, browsers. "
+    ) + "To free memory for the move, every process of the old machine was stopped: the agent itself, background jobs, builds, dev servers, browsers. "
         + "Their list is in ~/artifacts/jarvis-upgrade-freed.txt. Check which of them the task still needs, restart only those, then carry on with the task as before: the bigger machine has the room, so do not cut back on parallel work. "
         + "This is an automated message from Jarvis."
 }

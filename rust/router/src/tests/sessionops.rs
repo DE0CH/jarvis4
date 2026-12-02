@@ -310,7 +310,7 @@ fn resume_with_size_and_model() {
         &r,
         "POST",
         "/api/sessions/s1/resume",
-        r#"{"size":"small","model":"claude-fable-5-2"}"#,
+        r#"{"size":"small","model":"aviary/z-ai/glm-5.3"}"#,
         &[],
     );
     assert_eq!(code, 200, "{out}");
@@ -320,7 +320,7 @@ fn resume_with_size_and_model() {
     assert!(
         st["size"] == "small"
             && st.get("env").is_none()
-            && env.get("SESSION_MODEL").map(String::as_str) == Some("claude-fable-5-2"),
+            && env.get("SESSION_MODEL").map(String::as_str) == Some("aviary/z-ai/glm-5.3"),
         "{st}"
     );
     // the core saw a plain dead-machine resume (size and model aren't in its options)
@@ -498,7 +498,7 @@ fn web_request_takes_sensitive_stores() {
         &r,
         "POST",
         "/api/sessions",
-        r#"{"requestId":"web-sens","harness":"claude","stores":["default","identity","github-jarvis2"]}"#,
+        r#"{"requestId":"web-sens","harness":"aviary","stores":["default","identity","github-jarvis2"]}"#,
         &[],
     );
     let id = out["id"].as_str().unwrap_or_default().to_string();
@@ -526,7 +526,7 @@ fn web_request_takes_sensitive_stores() {
             &r,
             "POST",
             "/api/sessions",
-            &format!(r#"{{"requestId":"web-{bad}","harness":"claude","stores":["{bad}"]}}"#),
+            &format!(r#"{{"requestId":"web-{bad}","harness":"aviary","stores":["{bad}"]}}"#),
             &[],
         );
         assert_ne!(code, 200, "store {bad} was accepted: {out}");
@@ -787,7 +787,7 @@ fn idempotent_create_and_attachments() {
         &[("x-upload-id", "../bad")],
     );
     assert_eq!(code, 400, "a bad upload id was accepted");
-    let req = r#"{"requestId":"req-1","label":"x","harness":"claude","apiProxy":true,
+    let req = r#"{"requestId":"req-1","label":"x","harness":"aviary","apiProxy":true,
 		"attachments":{"uploadId":"up1","files":[{"name":"my photo.png"},{"name":"notes.txt"}]}}"#;
     let (code, out) = app_do(&r, "POST", "/api/sessions", req, &[]);
     assert!(code == 200 && !out["id"].is_null(), "{code} {out}");

@@ -534,18 +534,6 @@ pub const CALL_RULES: &[(&str, CallRule)] = &[
     ("GET /api/backups", CallRule::Status), // every store's sealed backup
     ("POST /api/backups/fallback", CallRule::Body), // an export the app saved, served only while the bucket fails
     ("DELETE /api/backups/fallback", CallRule::Body),
-    ("DELETE /api/claude-accounts/{store}", CallRule::Body),
-    ("GET /api/claude-accounts", CallRule::Body),
-    ("GET /api/claude-accounts/{store}/usage", CallRule::Body),
-    ("POST /api/claude-accounts", CallRule::Status), // the OAuth sign-in URL with its state and PKCE challenge
-    ("POST /api/claude-accounts/{store}/code", CallRule::Body),
-    ("POST /api/claude-accounts/{store}/default", CallRule::Body),
-    ("POST /api/claude-accounts/{store}/login", CallRule::Status), // the OAuth sign-in URL with its state and PKCE challenge
-    ("POST /api/claude-accounts/{store}/refresh", CallRule::Body),
-    ("GET /api/claude-login", CallRule::Body),
-    ("POST /api/claude-login/code", CallRule::Body),
-    ("POST /api/claude-login/refresh", CallRule::Body),
-    ("POST /api/claude-login/start", CallRule::Status), // the OAuth sign-in URL with its state and PKCE challenge
     ("GET /api/content", CallRule::Body),
     ("POST /api/content", CallRule::Body),
     ("DELETE /api/content/{name}", CallRule::Body),
@@ -641,7 +629,6 @@ pub const CALL_RULES: &[(&str, CallRule)] = &[
     ("GET /api/sessions/{id}/crons", CallRule::Body),
     ("POST /api/sessions/{id}/crons", CallRule::Body),
     ("PUT /api/sessions/{id}/chat-schedule", CallRule::No), // hermit-jarvis's report (schedule.go ChatSchedule)
-    ("POST /api/remotes/{id}/account", CallRule::No), // hermit-jarvis: the chat's menu picked an account (a session asks with POST /api/sessions/{id}/account)
     ("DELETE /api/sessions/{id}/crons/{name}", CallRule::Body),
     ("POST /api/sessions/{id}/crons/{name}/run", CallRule::Body),
     ("POST /api/sessions/{id}/destroy", CallRule::Body),
@@ -653,8 +640,7 @@ pub const CALL_RULES: &[(&str, CallRule)] = &[
     ("POST /api/sessions/{id}/notify-idle", CallRule::Body),
     ("POST /api/sessions/{id}/pause", CallRule::Body),
     ("POST /api/sessions/{id}/permission-mode", CallRule::Body),
-    ("POST /api/sessions/{id}/account", CallRule::Body),
-    ("GET /api/sessions/{id}/remote", CallRule::Status), // the OpenClaw gateway token / OpenCode pairing URL
+    ("GET /api/sessions/{id}/remote", CallRule::Status), // the OpenCode pairing URL / remote URL
     ("POST /api/sessions/{id}/restart", CallRule::Body),
     ("POST /api/sessions/{id}/resume", CallRule::Body),
     ("POST /api/sessions/{id}/start", CallRule::Body),
@@ -693,7 +679,8 @@ pub const CALL_RULES: &[(&str, CallRule)] = &[
     ("POST /api/tasks/schedules", CallRule::Body),
     ("DELETE /api/tasks/schedules/{id}", CallRule::Body),
     ("PUT /api/tasks/schedules/{id}", CallRule::Body),
+    ("GET /api/gemini/usage", CallRule::Body),
+    ("POST /api/gemini/login", CallRule::Status),
     ("POST /api/uploads", CallRule::No), // the app's attachment upload (raw file with its x-upload-* headers)
-    ("GET /api/usage", CallRule::Body),
-    ("GET /term/{id}", CallRule::No), // a terminal page for a browser
+    ("GET /term/{id}", CallRule::No),    // a terminal page for a browser
 ];

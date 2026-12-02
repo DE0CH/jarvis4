@@ -807,19 +807,8 @@ impl Router {
                 )));
             }
         }
-        // the harness's stores come with it (the policy document); the shared login's old store is gone: dropped
-        let picked: Vec<String> = input
-            .stores
-            .iter()
-            .filter(|n| n.as_str() != crate::claudeaccounts::LEGACY_CLAUDE_STORE)
-            .cloned()
-            .collect();
-        let stores = self.with_harness_stores(&picked, &h.stores)?;
-        let account = self
-            .accounts()
-            .resolve(&input.account, h.claude_account || input.needs_account)
-            .map_err(|e| bad(format!("{e:#}")))?;
-        let stores = crate::claudestores::with_account_store(&stores, &account);
+        // the harness's stores come with it (the policy document)
+        let stores = self.with_harness_stores(&input.stores, &h.stores)?;
         let content = self.check_content_stores(&input.content)?; // content.rs: each an existing store
         let mut s = Session {
             id: format!("s{}", rand_id()),
@@ -836,7 +825,6 @@ impl Router {
             stores: Some(stores),
             repos: input.repos.clone(),
             content: content.filter(|c| !c.is_empty()),
-            claude_account: account,
             request_id: input.request_id.clone(),
             live: Some(crate::autopilot::new_liveness(&input)),
             ..Default::default()
@@ -904,9 +892,6 @@ impl Router {
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect();
-        if !s.claude_account.is_empty() {
-            opts.insert("claudeAccount".into(), s.claude_account.clone()); // the router's word, beside the challenge
-        }
         if let Some(c) = &s.content {
             opts.insert("content".into(), c.join(","));
         }
@@ -1916,27 +1901,6 @@ impl Router {
         else {
             return Err(anyhow!("this machine isn't a running session"));
         };
-        if store == crate::claudeaccounts::LEGACY_CLAUDE_STORE {
-            // what is asked for is a Claude login: a session with no account gets the default one; one with an
-            // account keeps it
-            let def = self.accounts().default_store();
-            if s.claude_account.is_empty() && !def.is_empty() {
-                self.st.do_(|d| {
-                    if let Some(x) = d.sessions.get_mut(&s.id)
-                        && x.claude_account.is_empty()
-                    {
-                        x.claude_account = def.clone();
-                    }
-                });
-                return Err(bad(format!(
-                    "the store claude is gone: this session now has the Claude account {def}; its machine logs in with it by itself (restart the harness if it doesn't)"
-                )));
-            }
-            return Err(bad(format!(
-                "the store claude is gone: this session already has the Claude account {} (Settings → Claude accounts re-logs it in)",
-                s.claude_account
-            )));
-        }
         let mut want = s.stores.clone().unwrap_or_default();
         want.push(store.to_string());
         let stores = self.with_harness_stores(&want, &[])?;
@@ -2152,7 +2116,7 @@ impl Router {
             "snapshot"
         };
         self.send(machine, cmd);
-        self.lc_note(id, machine, "asked the supervisor for the final snapshot (it pauses the Claude process and freezes the session first)");
+        self.lc_note(id, machine, "asked the supervisor for the final snapshot (it pauses the agent process and freezes the session first)");
         if let Some(f) = stop_sent {
             f();
         }

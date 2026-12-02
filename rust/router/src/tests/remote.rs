@@ -1,7 +1,7 @@
 //! remote_test.go
 use crate::autopilot::Liveness;
 use crate::grants::ExecResult;
-use crate::harness::{default_model, proxy_login_harness, session_model};
+use crate::harness::{default_model, session_model};
 use crate::policy::{HarnessPolicy, Policy};
 use crate::registry::Registry;
 use crate::remote::{CHAT_URL, TUNNEL_KEY, parse_remote, tunnel_proof};
@@ -17,28 +17,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[test]
 fn session_models() {
     for (harness, input, want) in [
-        ("claude", "", "claude-opus-5-5"),
-        ("claude", "claude-opus-5-5", "claude-opus-5-5"),
-        ("opencode", "", "openrouter/z-ai/glm-5.3"),
-        (
-            "opencode",
-            "openrouter/moonshotai/kimi-k3",
-            "openrouter/moonshotai/kimi-k3",
-        ),
-        ("opencode", "claude-opus-5-5", "openrouter/z-ai/glm-5.3"), // the shell picked another harness than the form's model
-        ("openclaw", "claude-opus-5-5", "openclaw/claude-opus-5-5"),
-        (
-            "openclaw",
-            "openclaw/claude-opus-5-5",
-            "openclaw/claude-opus-5-5",
-        ),
-        ("paseo-claude", "", "paseo/claude-opus-5-5"),
-        (
-            "paseo-claude",
-            "paseo/claude-opus-5-5",
-            "paseo/claude-opus-5-5",
-        ),
-        ("paseo-claude", "claude-opus-5-5", "paseo/claude-opus-5-5"),
         ("aviary", "", "aviary/gemini-4-neon"),
         ("aviary", "aviary/gemini-4-neon", "aviary/gemini-4-neon"),
         (
@@ -47,6 +25,29 @@ fn session_models() {
             "aviary/deepseek/deepseek-v4.1-flash-1017",
         ),
         ("aviary", "aviary/z-ai/glm-5.3", "aviary/z-ai/glm-5.3"),
+        ("opencode", "", "openrouter/z-ai/glm-5.3"),
+        (
+            "opencode",
+            "openrouter/moonshotai/kimi-k3",
+            "openrouter/moonshotai/kimi-k3",
+        ),
+        (
+            "opencode",
+            "aviary/gemini-4-neon",
+            "openrouter/z-ai/glm-5.3",
+        ), // the shell picked another harness than the form's model
+        ("antigravity", "", "antigravity/gemini-4-neon-high"),
+        (
+            "antigravity",
+            "antigravity/gemini-4-neon-xhigh",
+            "antigravity/gemini-4-neon-xhigh",
+        ),
+        ("dsh", "", "dsh/deepseek/deepseek-v4-pro-0813"),
+        (
+            "dsh",
+            "dsh/deepseek/deepseek-v4.1-flash-1017",
+            "dsh/deepseek/deepseek-v4.1-flash-1017",
+        ),
     ] {
         let got = session_model(harness, input);
         assert!(
@@ -55,7 +56,7 @@ fn session_models() {
         );
     }
     assert!(
-        session_model("claude", "claude-opus-typo").is_err(),
+        session_model("aviary", "aviary/unknown-model").is_err(),
         "an unknown model must be refused"
     );
 }
@@ -71,23 +72,18 @@ fn policy_of(hs: &[&str]) -> Policy {
 
 #[test]
 fn models_list() {
-    let t = new_test_router_with(|_| {}, None, policy_of(&["claude", "opencode"]));
+    let t = new_test_router_with(|_| {}, None, policy_of(&["opencode", "antigravity"]));
     let r = t.r.clone();
     let get = |r: &Router, q: &str| app_do(r, "GET", &format!("/api/models{q}"), "", &[]).1;
     let all = get(&r, "");
     for m in all["models"].as_array().cloned().unwrap_or_default() {
         assert_ne!(
-            m["harness"], "openclaw",
+            m["harness"], "aviary",
             "a harness outside the policy is listed"
         );
     }
-    assert!(
-        all["harnesses"].get("openclaw").is_none() && all["default"] == "claude-opus-5-5",
-        "{all}"
-    );
-    // a new session starts on aviary when the policy offers it (Deyao, 2026-11-13), else on Claude Code
-    assert_eq!(all["defaultHarness"], "claude", "no aviary in the policy");
-    let ta = new_test_router_with(|_| {}, None, policy_of(&["claude", "opencode", "aviary"]));
+    assert!(all["harnesses"].get("aviary").is_none(), "{all}");
+    let ta = new_test_router_with(|_| {}, None, policy_of(&["opencode", "aviary"]));
     let av = get(&ta.r, "");
     assert!(
         av["defaultHarness"] == "aviary" && av["default"] == "aviary/gemini-4-neon",
@@ -251,27 +247,25 @@ fn by_id(out: &Value) -> BTreeMap<String, Value> {
         .collect()
 }
 
-const OPENCLAW_REMOTE: &str = r#"cat "$HOME/.openclaw/jarvis-remote.json""#;
 const PASEO_PAIR_CMD: &str = r#"export PATH="$HOME/.local/bin:/usr/local/bin:$PATH" PASEO_HOME="$HOME/.paseo"; paseo daemon pair --json"#;
 
 #[test]
 fn remote_page() {
     let t = new_test_router();
     let r = t.r.clone();
-    add_harness_session(&r, "sOC", "openclaw", "started", "mOC");
     add_harness_session(&r, "sOP", "opencode", "started", "mOP");
-    add_harness_session(&r, "sCL", "claude", "started", "mCL");
+    add_harness_session(&r, "sOK", "opencode", "started", "mOK");
     add_harness_session(&r, "sPA", "opencode", "paused", "");
-    add_harness_session(&r, "sPC", "paseo-claude", "started", "mPC");
+    add_harness_session(&r, "sCL", "unknown", "started", "mCL");
     let calls = Arc::new(AtomicUsize::new(0));
     let c2 = calls.clone();
-    let _oc = answer_execs_with(&r, "mOC", move |holder, cmd| {
+    let _ok = answer_execs_with(&r, "mOK", move |holder, cmd| {
         c2.fetch_add(1, Ordering::SeqCst);
-        if holder != "remote" || cmd != OPENCLAW_REMOTE {
+        if holder != "remote" || cmd != PASEO_PAIR_CMD {
             return err_result(format!("unexpected {holder}: {cmd}"));
         }
         ExecResult {
-            stdout: r#"{"token":"tok123"}"#.into(),
+            stdout: r#"{"url":"https://app.paseo.sh/#offer=ok","relayEnabled":true}"#.into(),
             ..Default::default()
         }
     });
@@ -281,35 +275,25 @@ fn remote_page() {
                 .into(),
         )
     });
-    let _pc = answer_execs_with(&r, "mPC", |holder, cmd| {
-        if holder != "remote" || cmd != PASEO_PAIR_CMD {
-            return err_result(format!("unexpected {holder}: {cmd}"));
-        }
-        ExecResult {
-            stdout: r#"{"url":"https://app.paseo.sh/#offer=pc","relayEnabled":true}"#.into(),
-            ..Default::default()
-        }
-    });
     let get = |p: &str| app_do(&r, "GET", p, "", &[]);
-    let (code, out) = get("/api/sessions/sOC/remote");
+    let (code, out) = get("/api/sessions/sOK/remote");
     assert!(
         code == 200
-            && out["token"] == "tok123"
-            && out["url"] == "wss://sOC-s.deyaochen.com"
-            && out["webUrl"] == "https://sOC-s.deyaochen.com/#token=tok123",
+            && out["pairUrl"] == "https://app.paseo.sh/#offer=ok"
+            && out["webUrl"] == "https://sOK-s.deyaochen.com/",
         "{code} {out}"
     );
-    get("/api/sessions/sOC/remote");
+    get("/api/sessions/sOK/remote");
     assert_eq!(calls.load(Ordering::SeqCst), 1, "not cached");
     let (code, out) = get("/api/sessions/sOP/remote");
     assert!(code == 403 && out["needsGrant"] == "remote", "{code} {out}");
-    assert_eq!(get("/api/sessions/sCL/remote").0, 400, "claude");
+    assert_eq!(get("/api/sessions/sCL/remote").0, 400, "unknown");
     assert_eq!(get("/api/sessions/sPA/remote").0, 409, "paused");
     assert_eq!(get("/api/sessions/nope/remote").0, 404, "missing");
 
     let (code, out) = get("/api/remotes?harness=opencode");
     let ss = by_id(&out);
-    assert!(code == 200 && ss.len() == 2, "{code} {out}");
+    assert!(code == 200 && ss.len() == 3, "{code} {out}");
     let p = &ss["sPA"];
     assert!(
         p["state"] == "paused" && p["error"].is_null() && p["model"] == "openrouter/z-ai/glm-5.3",
@@ -317,22 +301,6 @@ fn remote_page() {
     );
     let o = &ss["sOP"];
     assert!(o["needsGrant"] == "remote" && !o["error"].is_null(), "{o}");
-    let (code, out) = get("/api/remotes?harness=openclaw");
-    let s = &out["sessions"][0];
-    assert!(
-        code == 200 && s["token"] == "tok123" && s["title"] == "label sOC",
-        "{code} {out}"
-    );
-    // Claude Code · Paseo: the Paseo pairing offer; listed on its own and with every Paseo session (harness=paseo)
-    let (code, out) = get("/api/sessions/sPC/remote");
-    assert!(
-        code == 200
-            && out["pairUrl"] == "https://app.paseo.sh/#offer=pc"
-            && out["webUrl"] == "https://sPC-s.deyaochen.com/",
-        "{code} {out}"
-    );
-    let (code, out) = get("/api/remotes?harness=paseo-claude");
-    assert!(code == 200 && by_id(&out).len() == 1, "{code} {out}");
     let (code, out) = get("/api/remotes?harness=paseo");
     let got: BTreeMap<String, String> = by_id(&out)
         .into_iter()
@@ -341,7 +309,7 @@ fn remote_page() {
     assert!(
         code == 200
             && got.len() == 3
-            && got.get("sPC").map(String::as_str) == Some("paseo-claude")
+            && got.get("sOK").map(String::as_str) == Some("opencode")
             && got.get("sOP").map(String::as_str) == Some("opencode")
             && got.get("sPA").map(String::as_str) == Some("opencode"),
         "{code} {out}"
@@ -435,13 +403,11 @@ fn aviary_remote() {
     let s = &ss["sAP"];
     assert!(s["state"] == "paused" && s["webUrl"].is_null(), "{s}");
     assert!(
-        !proxy_login_harness("aviary")
-            && crate::peer::harness_send("aviary")
-            && crate::devices::device_scheme("hermit").is_empty(),
-        "aviary: Antigravity (no Claude account switch), harness-send and hermit-jarvis's pairing"
+        crate::peer::harness_send("aviary") && crate::devices::device_scheme("hermit").is_empty(),
+        "aviary: Antigravity, harness-send and hermit-jarvis's pairing"
     );
     assert!(
-        crate::devices::device_scheme("jarvis4chat").is_empty() && !proxy_login_harness("cloudcli"),
+        crate::devices::device_scheme("jarvis4chat").is_empty(),
         "cloudcli and the Jarvis 4 Chat app are gone"
     );
 }

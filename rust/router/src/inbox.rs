@@ -296,7 +296,7 @@ pub fn caller_text(d: &Persisted, c: &Caller) -> String {
         "app" => "Deyao, from the Jarvis 4 app".into(),
         "chat" => "Deyao, from the chat (a new conversation)".into(),
         "device" => "Deyao, from a paired app".into(),
-        "setup" => "Claude (setup session)".into(),
+        "setup" => "Setup session".into(),
         "actions" => format!(
             "the actions of {}",
             caller_text(
@@ -449,7 +449,6 @@ pub fn request_item(d: &Persisted, q: &InboxRequest, now: GoTime) -> InboxItem {
         crate::apicalls::REQUEST_KIND_CALL => {
             it.session = q.origin.caller.session.clone();
             it.session_name = inbox_session_name(d, &q.origin.caller.session);
-            it.does = crate::accountswap::call_does(d, &q.params);
         }
         _ => {}
     }

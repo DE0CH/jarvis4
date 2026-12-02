@@ -35,12 +35,11 @@ final class ReplicaUITests: JarvisUITestCase {
     while Date() < until { if let e = es.first(where: { $0.exists }) { return e }; usleep(500_000) }
     return nil
   }
-  /// The harness under test, picked on the New session page: it opens on aviary where the router offers it
-  /// (2026-11-13), and an aviary session has no chat stack to boot into here (its row never came up, the page
-  /// never closed: runs of 9329d09 and 0518f67). Every session this test starts picks Claude Code.
-  func pickClaudeCode() {
-    scrolledTo(el("secure-harness-claude"), max: 6)
-    if wait(el("secure-harness-claude"), 30, "Claude Code offered") { el("secure-harness-claude").tap() }
+  /// The harness under test, picked on the New session page: it opens on aviary where the router offers it,
+  /// and an aviary session has no chat stack to boot into here. Every session this test starts picks OpenCode.
+  func pickTestHarness() {
+    scrolledTo(el("secure-harness-opencode"), max: 6)
+    if wait(el("secure-harness-opencode"), 30, "OpenCode offered") { el("secure-harness-opencode").tap() }
   }
 
   func openNewSession() -> Bool {
@@ -154,8 +153,8 @@ final class ReplicaUITests: JarvisUITestCase {
     try must(openNewSession())
     scrolledTo(el("secure-store-rh-plain"), max: 4)
     if wait(el("secure-store-rh-plain"), 30, "rh-plain offered") { el("secure-store-rh-plain").tap() }
-    XCTAssertFalse(el("secure-store-claude").exists, "the harness's own store isn't offered as a pick")
-    pickClaudeCode()
+    XCTAssertFalse(el("secure-store-openrouter").exists, "the harness's own store isn't offered as a pick")
+    pickTestHarness()
     // an image from Photos (the replica job added one): Start uploads it and signs its sha256 + size with the session
     for _ in 0..<3 { app.swipeDown() }
     let image = attachImage()
@@ -335,7 +334,7 @@ final class ReplicaUITests: JarvisUITestCase {
                 XCTAssertEqual(relay("repo-added"), "ok", "GitHub shows the repo's deploy key")
                 XCTAssertEqual(relay("inbox-setup-remove"), "ok", "the setup session filed a remove request")
                 if inboxReview("setup-deny") {
-                  XCTAssertTrue(said(el("request-caller")).contains("Claude"), "the caller is the setup session: \(said(el("request-caller")))")
+                  XCTAssertTrue(said(el("request-caller")).contains("Setup session"), "the caller is the setup session: \(said(el("request-caller")))")
                   inboxDeny("setup")
                 }
                 tab("Settings")
@@ -365,7 +364,7 @@ final class ReplicaUITests: JarvisUITestCase {
     if openNewSession() {
       scrolledTo(el("secure-store-rh-secret"), max: 4)  // below the Images section
       if wait(el("secure-store-rh-secret"), 30, "rh-secret offered") { el("secure-store-rh-secret").tap() }
-      pickClaudeCode()
+      pickTestHarness()
       faceIDMatches(90)
       el("secure-create").tap()
       XCTAssertTrue(gone(el("secure-create"), 120), "the New session page closes")  // the list shows behind it already

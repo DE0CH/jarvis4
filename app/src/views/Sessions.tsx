@@ -6,7 +6,6 @@ import { hasShell, requestSecure } from "../lib/shell";
 import { requestGrant } from "../lib/grants";
 import { hasSchedule } from "../lib/schedule";
 import { inboxToast, modeOutcome, modeWaitingText } from "../lib/modeswitch";
-import { ACCOUNT_PHASE } from "../lib/accountswap";
 import { canCopy, copyText } from "../lib/clipboard";
 import { BadgeList, Box, Button, Callout, CalloutText, Card, Flex, Heading, Lbl, Muted, P, Pill, Quote, Row, Rows } from "../ui/kit";
 import type { AskRow } from "../lib/store";
@@ -31,20 +30,18 @@ const clip = (t: string) => t.length > 90 ? t.slice(0, 90) + "…" : t;
 const UPGRADE_PHASE: Record<string, string> = { freeing: "Freeing memory…", snapshotting: "Snapshotting…", resuming: "Resuming…" };
 // the steps of a More disk job (wake.kind "disk", rust/router/src/disk.rs)
 const DISK_PHASE: Record<string, string> = { extending: "Growing the disk…", snapshotting: "Snapshotting…", resuming: "Resuming…" };
-// the steps of a Claude account switch (wake.kind "account", rust/router/src/accountswap.rs): lib/accountswap.ts ACCOUNT_PHASE
-const phaseLabel = (w: { kind: string; phase: string }) => (w.kind === "upgrade" && UPGRADE_PHASE[w.phase]) || (w.kind === "disk" && DISK_PHASE[w.phase]) || (w.kind === "account" && ACCOUNT_PHASE[w.phase]) || null;
-// what the router is doing to this session right now (its lifecycle lock, or a mode / restart / account job), as a
+const phaseLabel = (w: { kind: string; phase: string }) => (w.kind === "upgrade" && UPGRADE_PHASE[w.phase]) || (w.kind === "disk" && DISK_PHASE[w.phase]) || null;
+// what the router is doing to this session right now (its lifecycle lock, or a mode / restart job), as a
 // button label — seen on every device, not only the one that started it
 export function serverBusy(m: Session): string | null {
   if (m.busy?.kind === "upgrading" && m.wake?.kind === "upgrade" && UPGRADE_PHASE[m.wake.phase]) return UPGRADE_PHASE[m.wake.phase];
   if (m.busy?.kind === "growing-disk" && m.wake?.kind === "disk" && DISK_PHASE[m.wake.phase]) return DISK_PHASE[m.wake.phase];
-  if (m.busy?.kind === "account" && m.wake?.kind === "account" && ACCOUNT_PHASE[m.wake.phase]) return ACCOUNT_PHASE[m.wake.phase];
   if (m.busy) return BUSY_LABEL[m.busy.kind] || "Working…";
   if (m.wake && !["done", "failed"].includes(m.wake.phase)) return phaseLabel(m.wake) || BUSY_LABEL[m.wake.kind] || "Working…";
   return null;
 }
-// sessions the Claude app does not see: their primary action is the Remote page
-const hasRemote = (m: Session) => m.harness === "opencode" || m.harness === "openclaw" || m.harness === "paseo-claude" || m.harness === "aviary" || m.harness === "antigravity";
+// sessions with a web/app remote UI: their primary action is the Remote page
+const hasRemote = (m: Session) => m.harness === "opencode" || m.harness === "aviary" || m.harness === "antigravity";
 function SessionPill({ m }: { m: Session }) {
   const sb = serverBusy(m);
   if (sb && m.state !== "destroying") return <Pill kind="wait" spin>{sb.toLowerCase()}</Pill>;
@@ -175,7 +172,7 @@ async function changesRows(id: string): Promise<AskRow[]> {
     const c = await api<any>("GET", `api/sessions/${id}/changes`);
     if (!c.checked) return [{ label: "Unsaved work", value: "Not checked", id: "changes-unchecked" }, ...(c.reason ? [{ label: "Reason", value: String(c.reason) }] : [])];
     const rows: AskRow[] = [];
-    if (c.status === "busy") rows.push({ label: "Claude", value: "Working", id: "changes-busy" });
+    if (c.status === "busy") rows.push({ label: "Agent", value: "Working", id: "changes-busy" });
     const dirty = (c.repos || []).filter((r: any) => r.uncommitted > 0 || r.unpushed > 0 || r.unpushed === -1);
     for (const r of dirty) {
       if (r.uncommitted > 0) rows.push({ label: "Uncommitted", value: `${r.name}: ${r.uncommitted}` });
@@ -218,7 +215,7 @@ export const switchMode = (m: Session, mode: "auto" | "bypass") => exclusive("s:
   if (!(await ask({ title: "Switch permission mode?", rows: [
     { label: "Session", value: title },
     { label: "Mode", value: mode === "bypass" ? "Bypass (no prompts)" : "Auto (classifier)" },
-    { label: "Applies", value: m.state === "paused" ? "At the next resume" : "Now (Claude relaunches)" },
+    { label: "Applies", value: m.state === "paused" ? "At the next resume" : "Now (agent relaunches)" },
     ...(mode === "bypass" ? [{ label: "Approval", value: "On the iPhone" }] : []),
   ], action: "Switch", danger: mode === "bypass" }))) return;
   const run = async (): Promise<void> => {
@@ -255,7 +252,6 @@ function menuItems(m: Session): MenuItem[] {
   if (m.state === "started" || m.state === "paused") items.push(m.permissionMode === "bypass"
     ? { label: "Switch to auto mode", sub: "Permission prompts gated by the classifier", onClick: () => switchMode(m, "auto") }
     : { label: "Switch to bypass mode", sub: "No permission prompts; the iPhone allows it", onClick: () => switchMode(m, "bypass") });
-  if (m.claudeAccount && ["started", "paused", "failed"].includes(m.state)) items.push({ label: "Switch Claude account…", sub: "Now: " + m.claudeAccount, onClick: () => openPage("account", { id: m.id }) });
   if (m.state === "paused") items.push({ label: "Resume with latest image", sub: "Newest session image; the iPhone approves", onClick: () => upgrade(m.id) });
   if (canCopy) items.push({ label: "Copy session id", sub: m.id, onClick: () => copyText(m.id).then(() => toast("Session id copied", "ok"), (e) => failed(e, "Could not copy: ")) });
   items.push({ label: "Destroy", sub: "Archive transcripts + ~/artifacts, then burn the machine", danger: true, onClick: () => destroySession(m.id) });
@@ -305,7 +301,7 @@ function MemAlert({ m, busy }: { m: Session; busy: string | null }) {
       {!!a && <CalloutText color="red">{`Running out of memory: ${a.reason}.${a.detail ? " " + a.detail + (/[.!?]$/.test(a.detail) ? "" : ".") : ""}`}</CalloutText>}
       {!!a && !a.nextSize && <CalloutText color="red">{"It is on the largest size the running core starts, so there is no Upgrade for it now: free memory in the session."}</CalloutText>}
       {!!a && !!a.nextSize && <>
-        <CalloutText color="red">{`Upgrade stops Claude and everything it is running, then brings the session back on a bigger machine (${a.nextGuest}) with the same conversation.`}</CalloutText>
+        <CalloutText color="red">{`Upgrade stops the agent and everything it is running, then brings the session back on a bigger machine (${a.nextGuest}) with the same conversation.`}</CalloutText>
         {!busy && m.state === "started" && <Flex mt={2}><PButton pkey={"s:" + m.id} color="red" id={"upgrade-" + m.id} onPress={() => upgradeSession(m.id)} label={`Upgrade to ${sizeName(a)}`} /></Flex>}
       </>}
       {!!failedUpgrade && <CalloutText color="red">{"Upgrade failed: " + failedUpgrade}</CalloutText>}
@@ -494,7 +490,6 @@ export function Sessions() {
                   <Row label="Stores"><BadgeList items={own} /></Row>
                   {!!m.content?.length && <Row label="Content"><BadgeList items={m.content} /></Row>}
                   <Row label="Harness">{HARNESS[m.harness || ""] || m.harness || "—"}</Row>
-                  {!!m.claudeAccount && <Row label="Claude account" id="session-claude-account">{m.claudeAccount}</Row>}
                   <Row label="Model">{modelName || "—"}</Row>
                   <Row label="Machine">{[m.runner === "fabric" ? "Fabric (gVisor)" : "", REGION[m.region || ""] || m.region, m.guest, m.state === "started" && m.memory && m.memory.totalMb > 0 ? `${gb(m.memory.availMb)} of ${gb(m.memory.totalMb)} GB free` : "", m.state === "started" && m.disk && m.disk.totalMb > 0 ? `${gb(m.disk.availMb)} of ${gb(m.disk.totalMb)} GB disk free` : ""].filter(Boolean).join(" · ") || "—"}</Row>
                   <Row label="Created">{m.created ? ago(m.created) : "—"}</Row>
@@ -513,7 +508,6 @@ export function Sessions() {
                 <ModeWaiting m={m} />
                 <LockedStore m={m} />
                 <Schedules m={m} />
-                {m.wake?.kind === "account" && m.wake.phase === "failed" && <P size={2} color="red" mt={1} id={"account-failed-" + m.id}>{"Account switch failed: " + (m.wake.error || "no reason given")}</P>}
                 <MessageRules m={m} />
                 {!!m.error && !m.lost && <P size={2} color="red" mt={1} id={"failed-reason-" + m.id}>{(m.state === "failed" && m.failedAt ? "Failed " + ago(m.failedAt) + ": " : "") + m.error}</P>}
                 {!!m.discordChannel && <Flex mt={1}><Button size={1} variant="ghost" color="gray" id={"discord-" + m.id} onPress={() => openDiscord(m.discordChannel!)}>Discord channel ↗</Button></Flex>}
