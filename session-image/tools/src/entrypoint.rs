@@ -185,7 +185,17 @@ fn clone_repos(ws: &Path, delivery: &Path) {
         }
         say(&format!("cloning {name} from the Jarvis bundle"));
         let (b, d) = (bundle.to_string_lossy(), dir.to_string_lossy());
-        match git(&["clone", "-q", &b, &d]) {
+        match git(&[
+            "-c",
+            "checkout.workers=32",
+            "-c",
+            "checkout.thresholdForParallelism=1",
+            "clone",
+            "-q",
+            "--template=",
+            &b,
+            &d,
+        ]) {
             Ok(o) if o.status.success() => {
                 let _ = git(&["-C", &d, "remote", "set-url", "origin", url]);
                 // origin/<branch> as the bundle carried them, so `git status` means something

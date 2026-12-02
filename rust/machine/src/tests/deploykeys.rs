@@ -277,3 +277,50 @@ fn the_supervisors_ssh_agent() {
     agent_keys().clear();
     let _ = std::fs::remove_file(crate::paths::ssh_agent_sock());
 }
+
+#[test]
+fn render_gitconfig_preserves_user_sections_and_strips_legacy_rewrites() {
+    let existing = concat!(
+        "[user]\n\tname = Deyao\n\temail = a@b.com\n",
+        "[url \"git@github.com-jarvis2-old-repo:DE0CH/old.git\"]\n",
+        "\tinsteadOf = https://github.com/DE0CH/old.git\n",
+        "[core]\n\teditor = vim\n",
+    );
+    let keys = vec![DeployKey {
+        repo: "DE0CH/new".into(),
+        alias: "github.com-jarvis2-de0ch-new".into(),
+        key: vec![],
+    }];
+    let out = render_gitconfig(existing, &keys);
+    assert!(out.contains("[user]\n\tname = Deyao\n"), "{out}");
+    assert!(out.contains("[core]\n\teditor = vim\n"), "{out}");
+    assert!(!out.contains("jarvis2-old-repo"), "{out}");
+    assert!(
+        out.contains("[url \"git@github.com-jarvis2-de0ch-new:DE0CH/new.git\"]\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("\tinsteadOf = https://github.com/DE0CH/new.git\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("\tinsteadOf = https://github.com/de0ch/new.git\n"),
+        "{out}"
+    );
+    // Clearing all keys removes the managed block while keeping user sections.
+    let cleared = render_gitconfig(&out, &[]);
+    assert!(cleared.contains("[user]\n\tname = Deyao\n"), "{cleared}");
+    assert!(cleared.contains("[core]\n\teditor = vim\n"), "{cleared}");
+    assert!(!cleared.contains("jarvis2-de0ch-new"), "{cleared}");
+}
+
+#[test]
+fn git_clone_args_enables_parallel_checkout_and_skips_templates() {
+    let args =
+        crate::boot::git_clone_args("https://github.com/DE0CH/x.git", "/home/claude/workspace/x");
+    assert!(args.contains(&"checkout.workers=32"));
+    assert!(args.contains(&"checkout.thresholdForParallelism=1"));
+    assert!(args.contains(&"--template="));
+    assert_eq!(args[args.len() - 2], "https://github.com/DE0CH/x.git");
+    assert_eq!(args[args.len() - 1], "/home/claude/workspace/x");
+}

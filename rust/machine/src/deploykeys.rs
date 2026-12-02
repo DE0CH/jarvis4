@@ -14,7 +14,7 @@
 //! Nothing else reaches the alias: other repos keep plain HTTPS (no credentials). The set is rewritten whole whenever
 //! the supervisor's secrets change (boot, refresh, add-store, downgrade), so a dropped store's key goes with it.
 
-use crate::session::{peer_of, session_command, session_peer};
+use crate::session::{peer_of, session_peer};
 use crate::{logf, paths, util};
 use anyhow::{Result, anyhow};
 use base64::Engine;
@@ -31,6 +31,8 @@ pub const DEPLOY_KEY_DIR: &str = ".ssh/jarvis2-deploy";
 pub const GITHUB_KNOWN_HOSTS: &str = ".ssh/jarvis2-github-known-hosts";
 pub const SSH_CONFIG_BEGIN: &str = "# >>> jarvis2 deploy keys (jarvis-machine rewrites this block)";
 pub const SSH_CONFIG_END: &str = "# <<< jarvis2 deploy keys";
+pub const GIT_CONFIG_BEGIN: &str = "# >>> jarvis2 deploy keys (jarvis-machine rewrites this block)";
+pub const GIT_CONFIG_END: &str = "# <<< jarvis2 deploy keys";
 pub const ALIAS_PREFIX: &str = "github.com-jarvis2-";
 
 /// GitHub's SSH host keys, as published at https://api.github.com/meta (ssh_keys)
@@ -141,40 +143,12 @@ pub fn setup_deploy_keys(secrets: &HashMap<String, String>) -> Result<()> {
     agent_keys().extend(added);
     block.push_str(&format!("{SSH_CONFIG_END}\n"));
     write_ssh_config(&home.join(".ssh").join("config"), &block)?;
-    // git: drop the earlier rewrites, then one per repo URL form (exact `.git` URLs: a rewrite is a prefix match, so a
-    // URL without `.git` would also catch <name>-something)
-    let pat = format!(r"^url\.git@{}", ALIAS_PREFIX.replace('.', r"\."));
-    if let Ok(out) = session_command(
-        "git",
-        &["config", "--global", "--name-only", "--get-regexp", &pat],
-    )
-    .output()
-        && out.status.success()
-    {
-        let mut seen = std::collections::HashSet::new();
-        for l in String::from_utf8_lossy(&out.stdout).trim().lines() {
-            let sec = l.strip_suffix(".insteadof").unwrap_or(l).to_string();
-            if !l.is_empty() && seen.insert(sec.clone()) {
-                let _ = session_command("git", &["config", "--global", "--remove-section", &sec])
-                    .status();
-            }
-        }
-    }
-    for k in &keys {
-        let to = format!("url.git@{}:{}.git.insteadOf", k.alias, k.repo);
-        let mut forms = std::collections::BTreeSet::new();
-        for r in [k.repo.clone(), k.repo.to_lowercase()] {
-            forms.insert(format!("https://github.com/{r}.git"));
-            forms.insert(format!("git@github.com:{r}.git"));
-            forms.insert(format!("ssh://git@github.com/{r}.git"));
-        }
-        for f in forms {
-            let st = session_command("git", &["config", "--global", "--add", &to, &f]).status()?;
-            if !st.success() {
-                return Err(anyhow!("git config: {st}"));
-            }
-        }
-    }
+    // git: rewrite the deploy-key URL sections in one atomic write instead of spawning a `git config --global`
+    // subprocess per URL form (on JuiceFS each subprocess rewrites and fsyncs ~/.gitconfig sequentially).
+    let gitconfig_path = home.join(".gitconfig");
+    let existing_git = std::fs::read_to_string(&gitconfig_path).unwrap_or_default();
+    let rendered_git = render_gitconfig(&existing_git, &keys);
+    util::write_file(&gitconfig_path, rendered_git.as_bytes(), 0o644)?;
     if !keys.is_empty() {
         let names: Vec<&str> = keys.iter().map(|k| k.repo.as_str()).collect();
         logf!(
@@ -183,6 +157,58 @@ pub fn setup_deploy_keys(secrets: &HashMap<String, String>) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Replaces the jarvis2 deploy-key rewrite sections in `~/.gitconfig` in one pass, keeping every other section intact.
+/// Also strips unmarked `[url "git@github.com-jarvis2-..."]` sections written by earlier images that used `git config`.
+pub fn render_gitconfig(existing: &str, keys: &[DeployKey]) -> String {
+    let mut rest = existing.to_string();
+    if let Some(i) = rest.find(GIT_CONFIG_BEGIN)
+        && let Some(j) = rest[i..].find(GIT_CONFIG_END)
+    {
+        let after = &rest[i + j + GIT_CONFIG_END.len()..];
+        rest = format!(
+            "{}{}",
+            &rest[..i],
+            after.strip_prefix('\n').unwrap_or(after)
+        );
+    }
+    // Drop any unmarked legacy `[url "git@github.com-jarvis2-..."]` section (its header and body until next header).
+    let legacy_prefix = format!("[url \"git@{ALIAS_PREFIX}");
+    let mut kept = String::with_capacity(rest.len());
+    let mut skipping = false;
+    for line in rest.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('[') {
+            skipping = trimmed.starts_with(&legacy_prefix);
+        }
+        if !skipping {
+            kept.push_str(line);
+        }
+    }
+    if keys.is_empty() {
+        return kept;
+    }
+    if !kept.is_empty() && !kept.ends_with('\n') {
+        kept.push('\n');
+    }
+    kept.push_str(GIT_CONFIG_BEGIN);
+    kept.push('\n');
+    for k in keys {
+        kept.push_str(&format!("[url \"git@{}:{}.git\"]\n", k.alias, k.repo));
+        let mut forms = std::collections::BTreeSet::new();
+        for r in [k.repo.clone(), k.repo.to_lowercase()] {
+            forms.insert(format!("https://github.com/{r}.git"));
+            forms.insert(format!("git@github.com:{r}.git"));
+            forms.insert(format!("ssh://git@github.com/{r}.git"));
+        }
+        for f in forms {
+            kept.push_str(&format!("\tinsteadOf = {f}\n"));
+        }
+    }
+    kept.push_str(GIT_CONFIG_END);
+    kept.push('\n');
+    kept
 }
 
 /// "type base64" of an authorized_keys line (Go's ssh.MarshalAuthorizedKey writes no comment)

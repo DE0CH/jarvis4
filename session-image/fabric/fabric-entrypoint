@@ -11,14 +11,14 @@ proxy="${HTTP_PROXY:-${http_proxy:-}}"
 token="${BASH_REMATCH[1]}" at="${BASH_REMATCH[2]}"
 for v in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy; do unset "$v"; done
 envfile=/run/fabric-env.json
-for try in $(seq 1 120); do
+for try in $(seq 1 1200); do
   # the token goes to curl on stdin (a config line), never on its command line
   if printf 'header = "authorization: Bearer %s"\n' "$token" \
      | curl -fsS --max-time 10 -K - "http://$at/fabric/env" -o "$envfile.tmp" 2> /run/fabric-env.err; then
     mv "$envfile.tmp" "$envfile"; break
   fi
   echo "fabric-entrypoint: the machine's env (try $try): $(cat /run/fabric-env.err)" >&2
-  sleep 5
+  sleep 0.5
 done
 [ -s "$envfile" ] || { echo "fabric-entrypoint: the router never served the machine's env" >&2; exec sleep infinity; }
 # the env's names and values as exec env arguments (python: no shell quoting of values)

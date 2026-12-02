@@ -24,7 +24,7 @@ pub fn prepare_cmd() -> Result<()> {
     crate::supervisorlog::log_to_supervisor_log(); // boot's lines are the first of the supervisor log
     logf!("keys ready; waiting for init");
     while !paths::go_path().exists() {
-        util::sleep(Duration::from_secs(1));
+        util::sleep(Duration::from_millis(200));
     }
     let spec = match prepare() {
         Ok(s) => s,
@@ -84,7 +84,7 @@ pub fn report_boot_failed(c: &Client, why: &str) {
 /// into the cert) and lets boot go on.
 pub fn init_cmd() -> Result<()> {
     let mut b = Err(anyhow!("no keys"));
-    for _ in 0..60 {
+    for _ in 0..300 {
         // boot makes the keys first
         match std::fs::read(paths::keys_path()) {
             Ok(x) => {
@@ -93,7 +93,7 @@ pub fn init_cmd() -> Result<()> {
             }
             Err(e) => {
                 b = Err(e.into());
-                util::sleep(Duration::from_secs(1));
+                util::sleep(Duration::from_millis(200));
             }
         }
     }
@@ -476,10 +476,29 @@ pub fn pull_secrets(c: &Client, core_key: &str, me: &str) -> Result<HashMap<Stri
     Ok(gojson::unmarshal(&plain)?)
 }
 
+/// Arguments passed to `git` when cloning a session repo: skips `.git/hooks/*.sample` template writes (`--template=`)
+/// and checks out files in parallel (`checkout.workers=32`, `checkout.thresholdForParallelism=1`) so network-backed
+/// workspaces like JuiceFS without `--writeback` do not serialize one S3 PUT per file.
+pub fn git_clone_args<'a>(url: &'a str, dst: &'a str) -> [&'a str; 10] {
+    [
+        "-c",
+        "checkout.workers=32",
+        "-c",
+        "checkout.thresholdForParallelism=1",
+        "clone",
+        "-q",
+        "--template=",
+        "--",
+        url,
+        dst,
+    ]
+}
+
 /// The repos the cert names into ~/workspace. A repo whose deploy key is in the session's stores goes over SSH with
 /// that key (git's rewrites are written already); any other is cloned anonymously over HTTPS (public repos only).
 pub fn clone_repos(repos: &[String]) {
     let home = paths::home();
+    let mut todo = Vec::new();
     for url in repos {
         let url = crate::deploykeys::clone_url(url);
         if url.is_empty() {
@@ -491,19 +510,27 @@ pub fn clone_repos(repos: &[String]) {
         if dst.join(".git").exists() {
             continue; // restored from the snapshot
         }
-        let d = dst.to_string_lossy().into_owned();
-        let mut cmd = session_command("git", &["clone", "-q", "--", &url, &d]);
-        cmd.env("GIT_TERMINAL_PROMPT", "0");
-        match cmd.output() {
-            Ok(o) if o.status.success() => logf!("cloned {name}"),
-            Ok(o) => {
-                let mut t = String::from_utf8_lossy(&o.stdout).into_owned();
-                t.push_str(&String::from_utf8_lossy(&o.stderr));
-                logf!("clone {name} failed: {}", t.trim());
-            }
-            Err(e) => logf!("clone {name} failed: {e}"),
-        }
+        todo.push((url, name, dst));
     }
+    std::thread::scope(|s| {
+        for (url, name, dst) in &todo {
+            s.spawn(move || {
+                let d = dst.to_string_lossy().into_owned();
+                let args = git_clone_args(url, &d);
+                let mut cmd = session_command("git", &args);
+                cmd.env("GIT_TERMINAL_PROMPT", "0");
+                match cmd.output() {
+                    Ok(o) if o.status.success() => logf!("cloned {name}"),
+                    Ok(o) => {
+                        let mut t = String::from_utf8_lossy(&o.stdout).into_owned();
+                        t.push_str(&String::from_utf8_lossy(&o.stderr));
+                        logf!("clone {name} failed: {}", t.trim());
+                    }
+                    Err(e) => logf!("clone {name} failed: {e}"),
+                }
+            });
+        }
+    });
 }
 
 // ---- add a store ----------------------------------------------------------------------------------------------------
