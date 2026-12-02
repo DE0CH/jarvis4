@@ -3,7 +3,7 @@ import XCTest
 /// Every navigation of the native app, recorded on video by transitions.yml (light and dark): each tab, each push and
 /// pop (Back and the edge swipe), each sheet in and out, background and back, a relaunch. Each step must land on its
 /// target with no blank screen over 1.5 s on the way (`arrives`), and every screenshot is checked for a near-uniform
-/// (blank) picture.
+/// (blank) picture. Uses the antigravity test policy from transitions.yml.
 final class TransitionsUITests: JarvisUITestCase {
   func edgeSwipeBack() {
     let w = app.windows.firstMatch

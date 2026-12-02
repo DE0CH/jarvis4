@@ -570,8 +570,13 @@ func readChat(id string) chatConversation {
 
 // newChat: New chat with a first message, as pigeon sends it (M3); the conversation's id.
 func newChat(text string) string {
-	body := map[string]any{"idempotencyKey": "e2e-" + text, "message": map[string]any{
-		"clientMessageId": "e2e-" + text, "text": text, "images": []any{}, "files": []any{}}}
+	body := map[string]any{
+		"idempotencyKey": "e2e-" + text,
+		"model":          strings.TrimPrefix(sessionModel(), "aviary/"),
+		"message": map[string]any{
+			"clientMessageId": "e2e-" + text, "text": text, "images": []any{}, "files": []any{},
+		},
+	}
 	code, b := call("POST", os.Getenv("E2E_MAGPIE")+"/v1/conversations", body, asPigeon()...)
 	var r struct {
 		Conversation struct{ ID string }

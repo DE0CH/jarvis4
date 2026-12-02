@@ -6,7 +6,7 @@ S3 stand-in (rclone serve s3), seeded in exactly infra/setup.py's format by infr
                         DIR/box-key.pem (the core's BOX_KEY_FILE), DIR/setup-key.pem (signs the backups)
   standin.py seed DIR   buckets on $HETZNER_S3_ENDPOINT, the backups encrypted to the public TEST master key
                         (e2e/testdata/master-test.pub), as a Recover with the test kit expects them:
-                          jarvis2-backup-ci       core, default, gmail (sensitive), claude-login (the claude
+                          jarvis2-backup-ci       core, default, gmail (sensitive), antigravity-auth (the antigravity
                                                   harness's store), marked (backup says not sensitive, a
                                                   sensitive/ marker says it is)
                           jarvis2-backup-tampered default signed by another key → Recover must refuse

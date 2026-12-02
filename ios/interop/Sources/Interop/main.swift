@@ -91,9 +91,9 @@ let served = (try? JSONDecoder().decode(Served.self, from: bd))?.objects ?? []
 check(bs == 200 && Set(served.map { $0.key + $0.body }) == Set((dumps["jarvis2-backup-ci"] ?? []).map { $0.key + $0.body }), "the router serves the bucket's objects unchanged (HTTP \(bs), \(served.count) objects)")
 let stores: [RecoveredStore]
 do { stores = try CoreSetup.readBackups(served, master: kitMaster, setupKey: setupKey) } catch { print("FAIL reading the backups: \(error)"); exit(1) }
-check(stores.map(\.name) == ["claude-login", "core", "default", "github-deploy-keys", "gmail", "marked"], "every store comes back (\(stores.map(\.name)))")
+check(stores.map(\.name) == ["antigravity-auth", "core", "default", "github-deploy-keys", "gmail", "marked"], "every store comes back (\(stores.map(\.name)))")
 let sens = Dictionary(uniqueKeysWithValues: stores.map { ($0.name, $0.sensitive) })
-check(sens["default"] == false && sens["claude-login"] == false && sens["gmail"] == true && sens["core"] == true, "sensitivity from the backups")
+check(sens["default"] == false && sens["antigravity-auth"] == false && sens["gmail"] == true && sens["core"] == true, "sensitivity from the backups")
 check(sens["marked"] == true, "a sensitive/ marker makes a store sensitive whatever its backup says")
 check(stores.first { $0.name == "default" }?.values == ["GITHUB_TOKEN": "ci-dummy", "OTHER": "x"], "values decrypt with the master key")
 check(throwsErr { _ = try CoreSetup.readBackups(dumps["jarvis2-backup-tampered"] ?? [], master: master, setupKey: setupKey) }, "a backup signed by another key is refused")
@@ -234,7 +234,7 @@ func list() -> [StoreView] {
   return d.stores
 }
 var l = list()
-check(l.map(\.name) == ["claude-login", "default", "github-deploy-keys", "gmail", "keyed-only", "marked"], "the core lists every store but its own")
+check(l.map(\.name) == ["antigravity-auth", "default", "github-deploy-keys", "gmail", "keyed-only", "marked"], "the core lists every store but its own")
 check(l.filter(\.sensitive).map(\.name) == ["github-deploy-keys", "gmail", "keyed-only", "marked"], "sensitivity in the core's list")
 check(throwsErr { _ = try CoreCrypto.verified(SignedDoc(payload: "{}", sig: doc(call("/stores", ["nonce": "x"]).1).sig), by: coreKey, what: "x") }, "an altered payload is refused")
 check(call("/stores/create", ["name": "notes"]).0 == 200, "create a store")
@@ -520,14 +520,14 @@ let chX = challenge(["predecessor": NSNull(), "stores": ["default"], "options": 
 check(throwsErr { _ = try Checks.review(challenge: chX, coreKey: coreKey) }, "a setting the app can't show is refused")
 
 // new session
-let ch1 = challenge(["predecessor": NSNull(), "stores": ["claude-login", "default"], "options": ["harness": "claude", "permissionMode": "bypass"], "image": img])
+let ch1 = challenge(["predecessor": NSNull(), "stores": ["antigravity-auth", "default"], "options": ["harness": "claude", "permissionMode": "bypass"], "image": img])
 let r1 = try! Checks.review(challenge: ch1, coreKey: coreKey)
-check(r1.kind == .newSession && r1.stores == ["claude-login", "default"] && r1.harness == "claude" && r1.image == img, "new-session challenge read from its own fields")
+check(r1.kind == .newSession && r1.stores == ["antigravity-auth", "default"] && r1.harness == "claude" && r1.image == img, "new-session challenge read from its own fields")
 check(r1.permissionMode == "bypass", "the permission mode is read from the signed challenge (\(r1.permissionMode))")
-check(!throwsErr { try Checks.matchesPicked(r1, stores: ["default"], harnessStores: ["claude-login"], harness: "claude", permissionMode: "bypass") }, "matches what was picked plus the harness's store")
-check(throwsErr { try Checks.matchesPicked(r1, stores: ["default", "gmail"], harnessStores: ["claude-login"], harness: "claude", permissionMode: "bypass") }, "refused when the stores differ")
-check(throwsErr { try Checks.matchesPicked(r1, stores: ["default"], harnessStores: ["claude-login"], harness: "opencode", permissionMode: "bypass") }, "refused when the harness differs")
-check(throwsErr { try Checks.matchesPicked(r1, stores: ["default"], harnessStores: ["claude-login"], harness: "claude", permissionMode: "auto") }, "refused when the permission mode differs")
+check(!throwsErr { try Checks.matchesPicked(r1, stores: ["default"], harnessStores: ["antigravity-auth"], harness: "claude", permissionMode: "bypass") }, "matches what was picked plus the harness's store")
+check(throwsErr { try Checks.matchesPicked(r1, stores: ["default", "gmail"], harnessStores: ["antigravity-auth"], harness: "claude", permissionMode: "bypass") }, "refused when the stores differ")
+check(throwsErr { try Checks.matchesPicked(r1, stores: ["default"], harnessStores: ["antigravity-auth"], harness: "opencode", permissionMode: "bypass") }, "refused when the harness differs")
+check(throwsErr { try Checks.matchesPicked(r1, stores: ["default"], harnessStores: ["antigravity-auth"], harness: "claude", permissionMode: "auto") }, "refused when the permission mode differs")
 check(call("/succession", ["predecessor": NSNull(), "stores": ["default"], "options": ["harness": "claude"], "image": img, "salt": CoreCrypto.nonce()]).0 == 400, "the core refuses a request without a mode (the router fills it in)")
 check(throwsErr { _ = try Checks.review(challenge: SignedDoc(payload: ch1.payload, sig: try! P256.Signing.PrivateKey().signature(for: Data(ch1.payload.utf8)).derRepresentation.base64EncodedString()), coreKey: coreKey) }, "a challenge not signed by the core is refused")
 let forged = try! P256.Signing.PrivateKey().signature(for: Data(ch1.payload.utf8)).derRepresentation.base64EncodedString()
@@ -542,7 +542,7 @@ let cert1 = doc(c1d)
 
 // ---- grants: the session's cert, then the router's draft checked against what the grant page chose ----
 let sc = try? Checks.cert(cert1, coreKey: coreKey)
-check(sc != nil && sc!.line == m1.id && sc!.phone == phone.signingKey && sc!.sensitive == false && Set(sc!.stores ?? []) == ["claude-login", "default"],
+check(sc != nil && sc!.line == m1.id && sc!.phone == phone.signingKey && sc!.sensitive == false && Set(sc!.stores ?? []) == ["antigravity-auth", "default"],
       "the session cert names its line, this phone and its stores (\(sc?.line ?? "?"))")
 check(throwsErr { _ = try Checks.cert(SignedDoc(payload: cert1.payload, sig: ch1.sig), coreKey: coreKey) }, "a cert with another signature is refused")
 let holderKey = P256.KeyAgreement.PrivateKey().publicKey.x963Representation.base64EncodedString()
@@ -589,11 +589,11 @@ let (aTs, aT) = approve(chT)
 check(aTs == 200 && rT != nil && !throwsErr { try Checks.answerFor(rT!, answer: aT!, coreKey: coreKey) }, "the phone approves a task's line once")
 
 // add a store (the machine exists)
-let ch2 = challenge(["predecessor": docJSON(cert1), "machine": m1.id, "stores": ["claude-login", "default", "gmail"], "options": ["harness": "claude", "permissionMode": "bypass"]])
+let ch2 = challenge(["predecessor": docJSON(cert1), "machine": m1.id, "stores": ["antigravity-auth", "default", "gmail"], "options": ["harness": "claude", "permissionMode": "bypass"]])
 let r2 = try! Checks.review(challenge: ch2, coreKey: coreKey)
 check(r2.kind == .addStore && r2.addedStore == "gmail" && list().first { $0.name == "gmail" }?.sensitive == true, "add-store challenge: one more store, marked sensitive in the core's store list")
 // a second add-store for the same machine (a store with a key: an empty one is refused), read on a batch page before the first went in (2026-10-15)
-let chN = challenge(["predecessor": docJSON(cert1), "machine": m1.id, "stores": ["claude-login", "default", "moved"], "options": ["harness": "claude", "permissionMode": "bypass"]])
+let chN = challenge(["predecessor": docJSON(cert1), "machine": m1.id, "stores": ["antigravity-auth", "default", "moved"], "options": ["harness": "claude", "permissionMode": "bypass"]])
 let (a2s, a2) = approve(ch2, current: cert1)
 check(a2s == 200 && !throwsErr { try Checks.answerFor(r2, answer: a2!, coreKey: coreKey) }, "adding a store answers with the machine's new succession cert")
 // …then made again from the machine's new cert (router rebaseAddStores): the batch page signs it only as the same ask
@@ -606,12 +606,12 @@ if let a2, let rN = try? Checks.review(challenge: chN, coreKey: coreKey), let id
     guard let f else { return false }
     return !throwsErr { try Checks.sameAddStore(read: rN, of: idN, fresh: f.0, of: f.1, addedHere: here) }
   }
-  let fN = fresh(["claude-login", "default", "gmail", "moved"])
+  let fN = fresh(["antigravity-auth", "default", "gmail", "moved"])
   check(fN?.0.kind == .addStore && fN?.0.addedStore == "moved" && fN?.1?.stores.contains("gmail") == true, "an add-store made again continues the machine's new cert")
   check(same(fN, ["gmail"]), "…and is the same ask as the one reviewed when the batch itself added the other store")
   check(!same(fN, []), "…refused when it names a store neither the page nor the batch added")
   check(same((rN, idN), []), "the challenge reviewed is the same ask as itself")
-  check(!same(fresh(["claude-login", "default", "gmail", "moved"], mode: "auto"), ["gmail"]), "…refused with another permission mode")
+  check(!same(fresh(["antigravity-auth", "default", "gmail", "moved"], mode: "auto"), ["gmail"]), "…refused with another permission mode")
   let rG = try? Checks.review(challenge: ch2, coreKey: coreKey)
   check(rG != nil && throwsErr { try Checks.sameAddStore(read: rN, of: idN, fresh: rG!, of: try? Checks.continues(rG!, coreKey: coreKey), addedHere: ["gmail"]) }, "…refused when it adds another store")
 } else { check(false, "a second add-store challenge read before the first went in") }
@@ -619,7 +619,7 @@ check(throwsErr { try Checks.answerFor(r2, answer: a1!, coreKey: coreKey) }, "an
 
 // resume on the latest image: approval first, then the machine
 check(call("/kill", ["machine": m1.id]).0 == 200, "kill the machine (pause)")
-let ch3 = challenge(["predecessor": docJSON(a2!), "stores": ["claude-login", "default", "gmail"], "options": ["harness": "claude", "permissionMode": "auto"], "image": img2])
+let ch3 = challenge(["predecessor": docJSON(a2!), "stores": ["antigravity-auth", "default", "gmail"], "options": ["harness": "claude", "permissionMode": "auto"], "image": img2])
 let r3 = try! Checks.review(challenge: ch3, coreKey: coreKey)
 check(r3.kind == .resumeUpgrade && r3.image == img2 && r3.permissionMode == "auto", "resume-upgrade challenge read from its own fields (mode \(r3.permissionMode))")
 let (a3s, a3) = approve(ch3)
