@@ -37,6 +37,25 @@ static STREAM_CLIENT: LazyLock<Client> = LazyLock::new(|| {
         .unwrap_or_default()
 });
 
+/// Async streaming client for `put_stream`: disables idle connection pooling so an unretryable streaming PUT never
+/// hits a stale keep-alive socket, and avoids reqwest::blocking::Body's `send failed because receiver is gone` masking
+/// early HTTP responses (408/507/413/5xx).
+static STREAM_ASYNC_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(120))
+        .pool_max_idle_per_host(0)
+        .build()
+        .unwrap_or_default()
+});
+
+static STREAM_RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap_or_else(|e| panic!("storagebox stream runtime: {e}"))
+});
+
 /// None when any of the three is missing
 pub fn records_box_from_env() -> Option<StorageBox> {
     let get = |k: &str| std::env::var(k).unwrap_or_default();
@@ -243,19 +262,63 @@ impl StorageBox {
     }
 
     /// a body of unknown length, sent chunked (an archive written while it uploads, archivetar.rs); one try, since a
-    /// stream can't be sent again (the caller makes it again)
-    pub fn put_stream(&self, p: &str, body: impl Read + Send + 'static) -> Result<()> {
+    /// stream can't be sent again (the caller makes it again). Uses async reqwest with a fresh connection so early
+    /// HTTP errors (408/413/507/5xx) are read instead of masked as `send failed because receiver is gone`.
+    pub fn put_stream(&self, p: &str, mut body: impl Read + Send + 'static) -> Result<()> {
         let u = dav_url(&self.base, p);
-        let mut resp = self
-            .request(&STREAM_CLIENT, "PUT", &u)?
-            .body(Body::new(body))
-            .send()?;
-        std::io::copy(&mut resp, &mut std::io::sink()).ok();
-        let st = resp.status().as_u16();
-        if st >= 300 {
-            return Err(anyhow!("PUT {p}: HTTP {st}"));
-        }
-        Ok(())
+        let user = self.user.clone();
+        let pass = self.pass.clone();
+        let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<bytes::Bytes>>(4);
+        let reader = std::thread::spawn(move || {
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                match body.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if tx
+                            .blocking_send(Ok(bytes::Bytes::copy_from_slice(&buf[..n])))
+                            .is_err()
+                        {
+                            // Server closed early or responded with an error; let send().await return it.
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.blocking_send(Err(e));
+                        break;
+                    }
+                }
+            }
+        });
+        let res = STREAM_RT.block_on(async move {
+            let stream = tokio_stream::wrappers::ReceiverStream::new(rx);
+            let mut rb = STREAM_ASYNC_CLIENT
+                .put(&u)
+                .body(reqwest::Body::wrap_stream(stream));
+            if !user.is_empty() {
+                rb = rb.basic_auth(&user, Some(&pass));
+            }
+            let resp = rb.send().await?;
+            let st = resp.status().as_u16();
+            if st >= 300 {
+                let err_body = resp.text().await.unwrap_or_default();
+                let snippet: String = err_body
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(200)
+                    .collect();
+                if snippet.is_empty() {
+                    return Err(anyhow!("PUT {p}: HTTP {st}"));
+                }
+                return Err(anyhow!("PUT {p}: HTTP {st}: {snippet}"));
+            }
+            let _ = resp.bytes().await;
+            Ok(())
+        });
+        let _ = reader.join();
+        res
     }
 
     /// a file to a new name (WebDAV MOVE, server side), replacing what is there
@@ -440,5 +503,47 @@ mod tests {
         assert_eq!(es[2].name, "x.txt");
         assert_eq!(es[2].size, 12);
         assert!(!es[2].dir);
+    }
+
+    #[test]
+    fn put_stream_surfaces_early_http_status() {
+        use std::io::Write as _;
+        let listener =
+            std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("bind: {e}"));
+        let addr = listener
+            .local_addr()
+            .unwrap_or_else(|e| panic!("local_addr: {e}"));
+        let srv = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap_or_else(|e| panic!("accept: {e}"));
+            let mut hdr = [0u8; 512];
+            let _ = sock.read(&mut hdr);
+            let _ = sock.write_all(
+                b"HTTP/1.1 507 Insufficient Storage\r\nContent-Length: 10\r\nConnection: close\r\n\r\nquota full",
+            );
+            let _ = sock.flush();
+        });
+        struct SlowBody(usize);
+        impl Read for SlowBody {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 == 0 {
+                    return Ok(0);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                let n = buf.len().min(self.0);
+                buf[..n].fill(b'x');
+                self.0 -= n;
+                Ok(n)
+            }
+        }
+        let b = StorageBox::new(&format!("http://{addr}"), "u", "p");
+        let err = match b.put_stream("test.part", SlowBody(4 << 20)) {
+            Err(e) => e.to_string(),
+            Ok(()) => panic!("expected HTTP 507 error"),
+        };
+        let _ = srv.join();
+        assert!(
+            err.contains("HTTP 507"),
+            "expected HTTP 507 instead of masked receiver error, got: {err}"
+        );
     }
 }

@@ -22,6 +22,8 @@ pub const STALL_AFTER: Duration = Duration::from_secs(15 * 60);
 #[derive(Debug, Clone, Default)]
 pub struct HostStatus {
     pub ok: bool,
+    /// harness name ("aviary", "antigravity", or "" for standalone Claude Code)
+    pub harness: String,
     /// idle | busy | waiting | shell …
     pub status: String,
     /// statusUpdatedAt (ms): changes with every turn
@@ -52,7 +54,10 @@ pub fn stall_step(
         return (false, 0);
     }
     let mut jobs_only = h.status == "idle" || h.status == "shell";
-    if h.status == "busy" {
+    // Standalone Claude Code kept status="busy" while background jobs ran after a turn ended, so pane scraping
+    // distinguished active turns from held jobs. For aviary/antigravity, status="busy" is authoritative (held
+    // background jobs report status="shell"), and their tmux pane never draws a Claude Code spinner line.
+    if h.status == "busy" && h.harness != "aviary" && h.harness != "antigravity" {
         if !screen_ok {
             return (false, 0); // can't tell a running turn from a finished one: the clock stays as it is
         }
@@ -173,6 +178,7 @@ pub fn read_host() -> HostStatus {
     }
     HostStatus {
         ok: true,
+        harness: h.harness,
         status: h.status,
         status_at: h.status_at,
         jobs,

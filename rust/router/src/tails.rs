@@ -58,6 +58,19 @@ pub fn clip_text(t: &str, n: usize) -> String {
     t.chars().take(n).collect()
 }
 
+/// Unwrap `<USER_REQUEST>…</USER_REQUEST>` from Antigravity `USER_INPUT` lines, leaving plain prompts untouched.
+fn unwrap_user_request(raw: &str) -> String {
+    const OPEN: &str = "<USER_REQUEST>";
+    const CLOSE: &str = "</USER_REQUEST>";
+    if let Some(start) = raw.find(OPEN) {
+        let rest = &raw[start + OPEN.len()..];
+        if let Some(end) = rest.find(CLOSE) {
+            return rest[..end].trim().to_string();
+        }
+    }
+    raw.trim().to_string()
+}
+
 pub fn content_text(raw: Option<&Value>) -> String {
     match raw {
         Some(Value::String(s)) => s.clone(),
@@ -152,7 +165,100 @@ pub fn parse_transcript_with(
         if sid.is_empty() && !s(&j, "sessionId").is_empty() {
             sid = s(&j, "sessionId");
         }
-        let at = j.get("timestamp").cloned().unwrap_or(Value::Null);
+        let at = j
+            .get("timestamp")
+            .or_else(|| j.get("created_at"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        if typ == "USER_INPUT" {
+            let raw = s(&j, "content");
+            let unwrapped = unwrap_user_request(&raw);
+            if !unwrapped.is_empty() {
+                let text = if unwrapped.chars().count() > clip {
+                    format!("{} …", clip_text(&unwrapped, clip))
+                } else {
+                    unwrapped
+                };
+                msgs.push((
+                    TailMessage {
+                        role: "user".into(),
+                        text,
+                        at,
+                    },
+                    false,
+                ));
+            }
+            continue;
+        }
+        if typ == "PLANNER_RESPONSE" {
+            let mut t = s(&j, "content").trim().to_string();
+            if !t.is_empty() {
+                if t.chars().count() > clip {
+                    t = format!("{} …", clip_text(&t, clip));
+                }
+                msgs.push((
+                    TailMessage {
+                        role: "assistant".into(),
+                        text: t,
+                        at: at.clone(),
+                    },
+                    false,
+                ));
+            }
+            if tools && let Some(calls) = j.get("tool_calls").and_then(Value::as_array) {
+                for tc in calls {
+                    let Some(name) = tc.get("name").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let args = tc.get("args").map(Value::to_string).unwrap_or_default();
+                    let raw = format!("{name} {args}");
+                    let trimmed = raw.trim();
+                    let text = if trimmed.chars().count() > TOOL_CLIP {
+                        format!("{} …", clip_text(trimmed, TOOL_CLIP))
+                    } else {
+                        trimmed.to_string()
+                    };
+                    msgs.push((
+                        TailMessage {
+                            role: "tool".into(),
+                            text,
+                            at: at.clone(),
+                        },
+                        false,
+                    ));
+                }
+            }
+            continue;
+        }
+        if typ == "GENERIC" {
+            if tools {
+                let mut t = match j.get("content") {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(Value::Null) | None => String::new(),
+                    Some(other) => other.to_string(),
+                };
+                if s(&j, "status") == "ERROR" {
+                    t = format!("error: {t}");
+                }
+                let trimmed = t.trim();
+                if !trimmed.is_empty() {
+                    let text = if trimmed.chars().count() > TOOL_CLIP {
+                        format!("{} …", clip_text(trimmed, TOOL_CLIP))
+                    } else {
+                        trimmed.to_string()
+                    };
+                    msgs.push((
+                        TailMessage {
+                            role: "result".into(),
+                            text,
+                            at,
+                        },
+                        false,
+                    ));
+                }
+            }
+            continue;
+        }
         if typ == "ai-title" && !s(&j, "aiTitle").is_empty() {
             ai_title = s(&j, "aiTitle");
             continue;
@@ -262,14 +368,22 @@ pub fn snippet(t: &Tail) -> Option<TailMessage> {
 
 // ---- inside a snapshot (a tar relative to $HOME) --------------------------------------------------------------
 
-/// .claude/projects/<project>/<id>.jsonl
+/// .claude/projects/<project>/<id>.jsonl or .gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl
 pub fn is_transcript(name: &str) -> bool {
     let name = crate::util::path_clean(name);
     let parts: Vec<&str> = name.split('/').collect();
-    parts.len() == 4
+    (parts.len() == 4
         && parts[0] == ".claude"
         && parts[1] == "projects"
-        && parts[3].ends_with(".jsonl")
+        && parts[3].ends_with(".jsonl"))
+        || (parts.len() == 7
+            && parts[0] == ".gemini"
+            && parts[1] == "antigravity-cli"
+            && parts[2] == "brain"
+            && !parts[3].is_empty()
+            && parts[4] == ".system_generated"
+            && parts[5] == "logs"
+            && parts[6] == "transcript.jsonl")
 }
 
 /// the last n bytes of what is written into it
@@ -382,5 +496,32 @@ mod tests {
         assert_eq!(texts, vec!["hello", "hi", "later"]);
         assert!(is_transcript("./.claude/projects/p/x.jsonl"));
         assert!(!is_transcript(".claude/projects/p/q/x.jsonl"));
+        assert!(is_transcript(
+            ".gemini/antigravity-cli/brain/abc-123/.system_generated/logs/transcript.jsonl"
+        ));
+    }
+
+    #[test]
+    fn antigravity_transcript() {
+        let t = r#"{"step_index":0,"type":"USER_INPUT","created_at":"2026-12-02T13:17:51Z","content":"<USER_REQUEST>\nfix the bugs\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>"}
+{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-12-02T13:17:58Z","content":"Checking now.","tool_calls":[{"name":"read_file","args":{"Path":"\"/a\""}}]}
+{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"2026-12-02T13:18:00Z","content":"file contents"}
+{"step_index":3,"type":"SYSTEM_MESSAGE","created_at":"2026-12-02T13:18:01Z","content":"internal"}"#;
+        let said = parse_transcript(t, false, 40, 4000);
+        assert_eq!(said.messages.len(), 2);
+        assert_eq!(said.messages[0].role, "user");
+        assert_eq!(said.messages[0].text, "fix the bugs");
+        assert_eq!(
+            said.messages[0].at,
+            Value::String("2026-12-02T13:17:51Z".into())
+        );
+        assert_eq!(said.messages[1].role, "assistant");
+        assert_eq!(said.messages[1].text, "Checking now.");
+
+        let full = parse_transcript_with(t, false, 40, 4000, true);
+        let roles: Vec<&str> = full.messages.iter().map(|m| m.role.as_str()).collect();
+        assert_eq!(roles, vec!["user", "assistant", "tool", "result"]);
+        assert!(full.messages[2].text.starts_with("read_file "));
+        assert_eq!(full.messages[3].text, "file contents");
     }
 }

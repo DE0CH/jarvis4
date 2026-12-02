@@ -88,6 +88,9 @@ pub struct ArchivePlan {
     pub snap: Option<PathBuf>,
     pub dests: BTreeMap<String, Vec<String>>,
     pub transcripts: BTreeSet<String>,
+    /// pre-staged transcripts and artifacts extracted from `snap` before opening the Storage Box HTTP PUT, so
+    /// streaming the archive never stalls scanning a multi-GB snapshot (avoiding Apache WebDAV's 60 s idle timeout)
+    pub staged: BTreeMap<String, (PathBuf, u64)>,
     pub tail: Vec<(String, Vec<u8>)>,
     /// a local dir with the Discord export (None: none)
     pub discord: Option<PathBuf>,
@@ -96,8 +99,49 @@ pub struct ArchivePlan {
     pub raw_bytes: i64,
 }
 
-/// pass one over the snapshot: what each file becomes in the archive, the transcripts in time order, and the
-/// transcripts' sums (to compare with the live copies)
+fn transcript_archive_name(name: &str) -> String {
+    let parts: Vec<&str> = name.split('/').collect();
+    if parts.len() == 7
+        && parts[0] == ".gemini"
+        && parts[1] == "antigravity-cli"
+        && parts[2] == "brain"
+        && parts[6] == "transcript.jsonl"
+    {
+        return format!("transcript-antigravity-{}.jsonl", parts[3]);
+    }
+    format!("transcript-{}", base(name))
+}
+
+/// Extract every snapshot entry named in `dests` into `dir` in a single pass before opening the Storage Box PUT.
+pub fn stage_snapshot_entries(
+    snap: &Path,
+    dests: &BTreeMap<String, Vec<String>>,
+    dir: &Path,
+) -> Result<BTreeMap<String, (PathBuf, u64)>> {
+    let mut staged = BTreeMap::new();
+    if dests.is_empty() {
+        return Ok(staged);
+    }
+    std::fs::create_dir_all(dir)?;
+    let now = crate::util::unix_now() as u64;
+    let mut idx = 0usize;
+    walk_tar(snap, |h, body| {
+        if h.entry_type() != tar::EntryType::Regular {
+            return Ok(());
+        }
+        let name = crate::util::path_clean(&String::from_utf8_lossy(&h.path_bytes()));
+        if dests.get(&name).is_none_or(Vec::is_empty) {
+            return Ok(());
+        }
+        idx += 1;
+        let path = dir.join(format!("{idx}.bin"));
+        let mut f = std::fs::File::create(&path)?;
+        std::io::copy(body, &mut f)?;
+        staged.insert(name, (path, h.mtime().unwrap_or(now)));
+        Ok(())
+    })?;
+    Ok(staged)
+}
 #[derive(Default)]
 pub struct SnapshotLayout {
     pub dests: BTreeMap<String, Vec<String>>,
@@ -154,7 +198,7 @@ pub fn layout_snapshot(snap: &Path) -> Result<SnapshotLayout> {
             out.dests
                 .entry(name.clone())
                 .or_default()
-                .push(format!("transcript-{}", base(name)));
+                .push(transcript_archive_name(name));
         } else if name.starts_with("artifacts/") {
             out.dests
                 .entry(name.clone())
@@ -191,7 +235,7 @@ pub fn layout_snapshot(snap: &Path) -> Result<SnapshotLayout> {
     });
     out.transcripts = transcripts
         .iter()
-        .map(|t| format!("transcript-{}", base(t)))
+        .map(|t| transcript_archive_name(t))
         .collect();
     for (name, ds) in out.dests.iter_mut() {
         ds.sort(); // the first name holds the bytes, the others link to it: the same on every pass
@@ -258,7 +302,30 @@ pub fn write_archive(w: impl Write, p: &ArchivePlan, progress: &dyn Fn(i64)) -> 
     for (name, local) in &p.live {
         disk(&mut tw, &mut add, name, local)?;
     }
-    if let Some(snap) = &p.snap {
+    if !p.staged.is_empty() {
+        // staged ahead of the HTTP PUT: transcripts first, then artifacts, with zero pause scanning the snapshot
+        for transcripts in [true, false] {
+            for (name, ds) in &p.dests {
+                if ds.is_empty() || p.transcripts.contains(name) != transcripts {
+                    continue;
+                }
+                let Some((local, at)) = p.staged.get(name) else {
+                    continue;
+                };
+                let mut f = std::fs::File::open(local)?;
+                let size = f.metadata()?.len();
+                add(&mut tw, &ds[0], size, *at, &mut f)?;
+                for d in &ds[1..] {
+                    let mut lh = tar::Header::new_gnu();
+                    lh.set_entry_type(tar::EntryType::Link);
+                    lh.set_mode(0o644);
+                    lh.set_mtime(*at);
+                    lh.set_size(0);
+                    tw.append_link(&mut lh, d, &ds[0])?;
+                }
+            }
+        }
+    } else if let Some(snap) = &p.snap {
         // two passes over the local snapshot: the transcripts first, then the artifacts
         for transcripts in [true, false] {
             walk_tar(snap, |h, body| {
@@ -576,6 +643,7 @@ impl Router {
             lay = layout_snapshot(&local)?;
             p.dests = lay.dests.clone();
             p.transcripts = lay.is_transcript.clone();
+            p.staged = stage_snapshot_entries(&local, &p.dests, &tmp.join("staged"))?;
             p.snap = Some(local);
         }
         let taken: BTreeSet<String> = lay.transcripts.iter().cloned().collect();

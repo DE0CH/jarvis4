@@ -98,6 +98,25 @@ fn stall_step_rules() {
         !stall_step(&mut c4, &busy, "", false, at(t0, 0.0)).0 && c4.since.is_none(),
         "a busy host with no pane started the clock"
     );
+    // aviary/antigravity busy with background jobs: status="busy" is authoritative, never treated as stalled even
+    // when the tmux pane shows log lines with no Claude Code spinner
+    for harness in ["aviary", "antigravity"] {
+        let mut c5 = StallClock::default();
+        let h = HostStatus {
+            ok: true,
+            harness: harness.into(),
+            status: "busy".into(),
+            status_at: 4,
+            jobs: 2,
+            ..Default::default()
+        };
+        assert!(!stall_step(&mut c5, &h, "[aviary] running\n", true, at(t0, 0.0)).0);
+        assert!(
+            !stall_step(&mut c5, &h, "[aviary] running\n", true, at(t0, 20.0)).0
+                && c5.since.is_none(),
+            "{harness} busy host was falsely nudged"
+        );
+    }
     assert!(
         stall_text(1, 15).starts_with(
             "Jarvis watchdog: this session has been idle for 15 min while 1 background job has"

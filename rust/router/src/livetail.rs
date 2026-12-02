@@ -221,7 +221,8 @@ pub fn last_entry_time(b: &[u8]) -> String {
         .rev()
         .find_map(|l| {
             let v: Value = serde_json::from_str(l).ok()?;
-            v.get("timestamp")?
+            v.get("timestamp")
+                .or_else(|| v.get("created_at"))?
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
