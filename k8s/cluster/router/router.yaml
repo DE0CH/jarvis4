@@ -89,8 +89,8 @@ spec:
             # the budget counts the fabric's image bucket (rust/router/src/awsbudget.rs; S3 Standard in its region)
             - { name: AWS_BUDGET_BUCKETS, value: "eu-central-1/jarvis4-fabric-images-795109470764" }
             - { name: FABRIC_MACHINE_ADDR, value: ":3128" }
-            - { name: FABRIC_SESSION_IMAGE, value: "ghcr.io/de0ch/jarvis4-session-fabric:sha-b83c88149271@sha256:8fc084d7012badfd6f92d62d5f53eb548ea6e128d2991992023e4193816b73c4" }
-            - { name: FABRIC_SESSION_IMAGE_SIG, value: "MEYCIQCOf8FRhRo0KLRSgOGFXyYciPBpAwQoqvxchb/iznWl3gIhAMXwpJq5oi3b38My/ewOyFn+itY/xYUapVLeRCx5YmAc" }
+            - { name: FABRIC_SESSION_IMAGE, value: "ghcr.io/de0ch/jarvis4-session-fabric:sha-f4d0da834c67@sha256:6f80cd0959ac60263bc1a14f1aa8beb5591c9d7380eb2464bfeaa2139448ebbf" }
+            - { name: FABRIC_SESSION_IMAGE_SIG, value: "MEQCIAEmAUy+6LsLz41qTDSb2UvYgSLCHyp9MZmsVjhO4ShhAiBfx2YQ+h0Q4jWmfCFgFCm2bMuPb8dpHwVIaoI3Gfw3rQ==" }
           # SOPS-encrypted to the cluster's age key (k8s/cluster/secrets, infra/router-secrets.py --box cluster).
           # router-secrets-github stays LAST: with a key in several envFrom sources the last one wins
           envFrom: [{ secretRef: { name: router-secrets, optional: true } }, { secretRef: { name: router-secrets-backup, optional: true } }, { secretRef: { name: router-secrets-flyorgs, optional: true } }, { secretRef: { name: router-secrets-flypersonal, optional: true } }, { secretRef: { name: router-secrets-flyvolumes, optional: true } }, { secretRef: { name: router-secrets-browserbase, optional: true } }, { secretRef: { name: router-secrets-devices, optional: true } }, { secretRef: { name: router-secrets-livepush, optional: true } }, { secretRef: { name: router-secrets-runners, optional: true } }, { secretRef: { name: router-db } }, { secretRef: { name: router-secrets-objects } }, { secretRef: { name: router-seal } }, { secretRef: { name: router-secrets-aws, optional: true } }, { secretRef: { name: router-secrets-fabric, optional: true } }, { secretRef: { name: router-secrets-github, optional: true } }]
