@@ -4,7 +4,7 @@
 # then runs session-entrypoint (jarvis-tools) as its child (the keeper: rust/machine/src/keeper.rs). The base is pinned by digest in BASE below; moving it is a visible commit (the
 # images workflow's pin job writes it after building a changed session-image/base/, and builds this image from that
 # new base in the same run through --build-arg BASE).
-ARG BASE=ghcr.io/de0ch/jarvis4-session:base-sha-fa524ff688ae@sha256:3cb32a441f690b013f4f33b35950ea072705f82b2e028353dc2948e460168a0b
+ARG BASE=ghcr.io/de0ch/jarvis4-session:base-sha-b83c88149271@sha256:bc2d8559169ccbbed3588a834dce75e7d95c7f551f1cf88e3c96d8ad5c298ae3
 # jarvis-machine (rust/machine) and e2e-kernel (rust/e2e-kernel, the kernel e2e a session runs: docs/RUNBOOK.md); their
 # tests run in images.yml's test job, which this build waits for
 FROM rust:1.99.1-bookworm AS build
