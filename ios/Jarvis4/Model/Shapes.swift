@@ -104,10 +104,9 @@ struct Session: Identifiable, Equatable, Hashable {
   /// what the router is doing to it right now (its lifecycle lock, or a mode / restart job), seen on every device
   var serverBusy: String? {
     if j["busy"]["kind"].string == "growing-disk", j["wake"]["kind"].string == "disk", let p = j["wake"]["phase"].string, let l = Fmt.diskPhase[p] { return l }
-    if j["busy"]["kind"].string == "account", j["wake"]["kind"].string == "account", let p = j["wake"]["phase"].string, let l = Fmt.accountPhase[p] { return l }
     if let k = j["busy"]["kind"].string { return Fmt.busyLabel[k] ?? "Working…" }
     if let k = j["wake"]["kind"].string, let p = j["wake"]["phase"].string, p != "done", p != "failed" {
-      return (k == "account" ? Fmt.accountPhase[p] : nil) ?? Fmt.busyLabel[k] ?? "Working…"
+      return Fmt.busyLabel[k] ?? "Working…"
     }
     return nil
   }
