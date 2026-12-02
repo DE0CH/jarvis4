@@ -224,6 +224,20 @@ impl Router {
             l.at = GoTime::from_unix_nanos(ev.timestamp as i128 * 1_000_000).utc();
             l.fly = crate::lifecycle::event_text(&ev);
         }
+        if l.fly.is_empty() {
+            let fabric_conv = self.st.do_(|d| {
+                d.sessions
+                    .get(sid)
+                    .and_then(|s| s.fabric.as_ref())
+                    .map(|f| f.conversation.clone())
+                    .unwrap_or_default()
+            });
+            if let Some(detail) =
+                crate::fabricrunner::fabric_machine_lost_detail(&fabric_conv, machine)
+            {
+                l.fly = detail;
+            }
+        }
         l.resume = self.lost_resume(sid);
         let msg = lost_text(&l);
         // the operation first, so the failure below is its end, not a second event (failures.rs). An operation already

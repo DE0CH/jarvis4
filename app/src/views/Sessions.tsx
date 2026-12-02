@@ -342,7 +342,7 @@ function DiskAlert({ m, busy }: { m: Session; busy: string | null }) {
 function LostMachineNote({ m }: { m: Session }) {
   const l = m.lost;
   if (!l) return null;
-  const what = ({ stopped: "stopped", suspended: "was suspended", failed: "failed on Fly", gone: "is gone from Fly" } as Record<string, string>)[l.flyState] || "was destroyed";
+  const what = ({ stopped: "stopped", suspended: "was suspended", failed: "failed on Fly", gone: "is gone from Fly", released: "was released on the fabric" } as Record<string, string>)[l.flyState] || "was destroyed";
   return (
     <Callout color="red" variant="surface" mt={2} id={"lost-" + m.id}>
       <CalloutText color="red">{`Stopped outside Jarvis: machine ${l.machine} ${what} ${ago(l.at)}${l.fly ? " (" + l.fly + ")" : ""}. Jarvis didn't pause or destroy it.`}</CalloutText>

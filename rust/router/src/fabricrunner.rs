@@ -177,6 +177,60 @@ fn fabric_machine_state_live(conversation: &str, machine: &str) -> Result<String
     .into())
 }
 
+/// Format hermit's `release` object (`{reason, note, message}`) into a short detail string for LostMachine.fly.
+pub fn parse_fabric_lost_detail(b: &[u8], machine: &str) -> Option<String> {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Rel {
+        reason: String,
+        note: String,
+        message: String,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Sb {
+        #[serde(alias = "ID", alias = "Id")]
+        id: String,
+        release: Option<Rel>,
+    }
+    let sb: Sb = jarvis_go::unmarshal(b).ok()?;
+    if !sb.id.is_empty() && format!("x{}", sb.id.replace('-', "")) != machine {
+        return None;
+    }
+    let rel = sb.release?;
+    let mut parts = Vec::new();
+    if !rel.reason.is_empty() {
+        parts.push(rel.reason);
+    }
+    if !rel.note.is_empty() {
+        parts.push(rel.note);
+    } else if !rel.message.is_empty() {
+        parts.push(rel.message);
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(format!("fabric: {}", parts.join(" — ")))
+    }
+}
+
+/// Ask hermit why a fabric sandbox ended (if hermit still has the gone record, kept 10 min after release).
+pub fn fabric_machine_lost_detail(conversation: &str, machine: &str) -> Option<String> {
+    if !fabric_enabled() || conversation.is_empty() {
+        return None;
+    }
+    let (st, b) = hermit_get(
+        &format!("/v1/conversations/{conversation}/sandbox"),
+        "FABRIC_HERMIT_MAGPIE_TOKEN",
+        Duration::from_secs(10),
+    )
+    .ok()?;
+    if st / 100 != 2 {
+        return None;
+    }
+    parse_fabric_lost_detail(&b, machine)
+}
+
 /// tests swap hermit out
 pub type DeleteFilesFn = fn(&str) -> Result<()>;
 pub type MachineStateFn = fn(&str, &str) -> Result<String>;
@@ -504,5 +558,18 @@ mod tests {
         let conv = new_conversation();
         assert_eq!(conv.len(), 36);
         assert_eq!(&conv[14..15], "4");
+    }
+
+    #[test]
+    fn fabric_lost_detail_formats_hermit_release() {
+        let body = br#"{"id":"01a236e3-ffce-7256-89ee-c4a4edb1465c","state":"gone","release":{"reason":"vanished","note":"its host OOM-killed it","code":"sandbox_lost","message":"sandbox vanished"}}"#;
+        assert_eq!(
+            parse_fabric_lost_detail(body, "x01a236e3ffce725689eec4a4edb1465c").as_deref(),
+            Some("fabric: vanished — its host OOM-killed it")
+        );
+        assert_eq!(
+            parse_fabric_lost_detail(body, "x00000000000000000000000000000000"),
+            None
+        );
     }
 }

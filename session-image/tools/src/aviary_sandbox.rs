@@ -75,7 +75,7 @@ fn progress_every() -> Duration {
 
 /// The machine's session commands the sandbox gets (the names after jarvis-tools are links to it on the machine;
 /// a bind follows the link, and the tool goes by the name it is run under).
-pub const TOOLS: [&str; 12] = [
+pub const TOOLS: [&str; 13] = [
     "jarvis-machine",
     "jarvis-request",
     "jarvis-message",
@@ -83,6 +83,7 @@ pub const TOOLS: [&str; 12] = [
     "pull-secrets",
     "content-sync",
     "jarvis-tools",
+    "jarvis-tail",
     "schedule-wakeup",
     "schedule-cron",
     "retire-session",

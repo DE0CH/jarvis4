@@ -75,6 +75,9 @@ pub fn supervise_core() -> Result<()> {
         let c = c.clone();
         std::thread::spawn(move || crate::output::push_outputs(&c));
     }
+    if crate::on_fabric() {
+        std::thread::spawn(crate::oomguard::fabric_oom_loop);
+    }
     logf!("supervisor-core up (pid {})", std::process::id());
     #[derive(Deserialize, Default)]
     #[serde(default)]

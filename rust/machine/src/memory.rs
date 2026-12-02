@@ -80,6 +80,10 @@ pub fn read_memory() -> Result<MemSample> {
             }
         }
     }
+    let guard_kills = crate::oomguard::fabric_oom_kills();
+    if guard_kills > 0 {
+        s.oom_kills = Some(s.oom_kills.unwrap_or(0) + guard_kills);
+    }
     if let Ok(b) = std::fs::read_to_string(root.join("pressure").join("memory")) {
         for l in b.lines().filter(|l| l.starts_with("full ")) {
             for f in l.split_whitespace() {
