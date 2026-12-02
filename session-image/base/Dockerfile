@@ -185,16 +185,12 @@ COPY set-permission-mode /usr/local/bin/set-permission-mode
 # remote control (its app over its relay + a web UI published through the cf-tunnel agent, cf-tunnel-agent.js).
 # harness-opencode.sh is its launcher; `ws` is global.
 # Size: trim in the SAME layer: opencode runs bin/opencode.exe, a copy of its platform package (both platform packages
-# = 2 x 185 MB more), and Paseo's bundled Claude Agent SDK binary (248 MB) becomes a link to the image's own claude.
+# = 2 x 185 MB more), and Paseo's bundled Claude Agent SDK binary (248 MB) is unused (only OpenCode runs under Paseo).
 RUN npm install -g opencode-ai@1.18.31 @getpaseo/cli@0.8.0 && npm cache clean --force \
  && rm -rf /usr/lib/node_modules/opencode-ai/node_modules/opencode-linux-x64 /usr/lib/node_modules/opencode-ai/node_modules/opencode-linux-x64-baseline \
  && opencode --version \
- && f=/usr/lib/node_modules/@getpaseo/cli/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude \
- && rm -f "$f" && ln -s /home/claude/.local/bin/claude "$f"
+ && rm -f /usr/lib/node_modules/@getpaseo/cli/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude
 COPY harness-opencode.sh /usr/local/bin/harness-opencode.sh
-# Claude Code · Paseo (harness paseo-claude): the same daemon drives the image's own claude through that SDK link,
-# behind api-proxy.js (the session's current Claude login per request).
-COPY harness-paseo-claude.sh /usr/local/bin/harness-paseo-claude.sh
 COPY opencode-instructions.py /usr/local/bin/opencode-instructions.py
 COPY harness-send /usr/local/bin/harness-send
 COPY session-attachments /usr/local/bin/session-attachments
@@ -209,23 +205,9 @@ COPY sshd_config /etc/ssh/jarvis_sshd_config
 COPY ssh-ca.pub /etc/ssh/jarvis-ca.pub
 COPY jarvis-ssh /usr/local/bin/jarvis-ssh
 RUN rm -f /etc/ssh/ssh_host_* && echo chendeyao000 > /etc/ssh/jarvis-principals && chmod +x /usr/local/bin/jarvis-ssh
-RUN chmod +x /usr/local/bin/harness-opencode.sh /usr/local/bin/harness-paseo-claude.sh /usr/local/bin/harness-send /usr/local/bin/session-attachments /usr/local/bin/opencode-transcript.py /usr/local/bin/opencode-instructions.py
-# The claw-code harness (a "claw-code · OpenClaw" model): claw-code (DE0CH/claw-code) is the agent loop, an OpenClaw
-# gateway (DE0CH/openclaw) the front end. claw (~20 MB) is baked in from the release pinned in forks.json, checked by
-# sha256 (.github/workflows/fork-pin.yml writes the pin). OpenClaw + its Node 26 (~900 MB) are NOT in the image:
-# session-image/Dockerfile adds /usr/local/bin/openclaw, which fetches the runtime bundle pinned by sha256 in
-# session-image/openclaw-runtime.json on first use.
-COPY forks.json /usr/local/share/forks.json
-RUN url="$(python3 -c 'import json;print(json.load(open("/usr/local/share/forks.json"))["claw"]["url"])')" \
- && sum="$(python3 -c 'import json;print(json.load(open("/usr/local/share/forks.json"))["claw"]["sha256"])')" \
- && curl -fsSL -o /usr/local/bin/claw "$url" && echo "$sum  /usr/local/bin/claw" | sha256sum -c - \
- && chmod +x /usr/local/bin/claw && /usr/local/bin/claw --version
-COPY openclaw-claw-harness /usr/local/lib/openclaw-claw-harness
-COPY harness-openclaw.sh /usr/local/bin/harness-openclaw.sh
-COPY openclaw-transcript /usr/local/bin/openclaw-transcript
-RUN chmod +x /usr/local/bin/harness-openclaw.sh /usr/local/bin/openclaw-transcript
-# Claude Code · aviary (harness aviary, DE0CH/aviary jarvis/hermit/README.md): the session's sandbox runs in DE0CH/aviary's
-# own sandbox image (its supervisor, keeper, Claude Code and tools), which aviary-sandbox (session-image/tools/, in
+RUN chmod +x /usr/local/bin/harness-opencode.sh /usr/local/bin/harness-send /usr/local/bin/session-attachments /usr/local/bin/opencode-transcript.py /usr/local/bin/opencode-instructions.py
+# Antigravity · aviary (harness aviary, DE0CH/aviary jarvis/hermit/README.md): the session's sandbox runs in DE0CH/aviary's
+# own sandbox image (its supervisor, keeper, agents and tools), which aviary-sandbox (session-image/tools/, in
 # session-image/Dockerfile) fetches onto the session's
 # volume and enters as root in its own PID + mount namespace, with aviary-gateway (session-image/Dockerfile) as its
 # proxy; the chat web app at chat.deyaochen.com is its front end. aviary-home gives the home what that image's home
@@ -245,10 +227,5 @@ RUN chmod +x /usr/local/bin/harness-dsh.sh /usr/local/bin/dsh-profile-patch.py /
 RUN chmod +x /usr/local/bin/harness-claude.sh /usr/local/bin/pull-secrets /usr/local/bin/session-secret /usr/local/bin/content-sync /usr/local/bin/set-permission-mode
 USER claude
 WORKDIR /home/claude
-# Native claude binary for the claude user.
-# Bump CLAUDE_REFRESH to bust the Docker cache and reinstall the LATEST CLI on rebuild
-# (the install.sh RUN is otherwise cached, so the CLI would never update).
-ARG CLAUDE_REFRESH=2026-10-30
-RUN echo "claude cli refresh ${CLAUDE_REFRESH}" && curl -fsSL https://claude.ai/install.sh | bash && ~/.local/bin/claude --version
 ENV PATH=/home/claude/.local/bin:/opt/cargo/bin:/usr/local/bin:/usr/bin:/bin
 # no ENTRYPOINT: the session image's is jarvis-machine boot, whose keeper starts session-entrypoint (jarvis-tools)

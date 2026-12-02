@@ -58,8 +58,6 @@ USER root
 #    besides the core's key and the router's address is dropped at boot: rust/machine/src/vouch.rs clean_env);
 #  - the OpenClaw and dsh runtime bundles, and aviary's sandbox image (aviary.json), are pinned by sha256, not only by URL.
 RUN mkdir -p /opt/jarvis && env | grep -Ev '^(HOSTNAME|HOME|PWD|OLDPWD|SHLVL|_|TERM|USER|LOGNAME|SHELL)=' | sort > /opt/jarvis/image.env
-COPY session-image/openclaw-runtime.json /opt/jarvis/openclaw-runtime.json
-COPY --chmod=755 session-image/bin/openclaw /usr/local/bin/openclaw
 COPY --chmod=755 session-image/bin/tofu /usr/local/bin/tofu
 COPY session-image/dsh-runtime.json /opt/jarvis/dsh-runtime.json
 COPY --chmod=755 session-image/bin/dsh-runtime /usr/local/bin/dsh-runtime

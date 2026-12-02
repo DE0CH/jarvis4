@@ -17,11 +17,10 @@ export HOME=/home/claude
 # under OpenCode + Paseo; paseo-claude = Claude Code driven by Paseo (the Paseo app + web UI);
 # openclaw = claw-code as the agent loop inside an OpenClaw gateway; aviary = Claude Code driven by
 # DE0CH/aviary's supervisor (the chat web app at chat.deyaochen.com); dsh = DeepSeek Harness on OpenRouter (its web UI).
-[ "${SESSION_HARNESS:-claude}" = "opencode" ] && exec /usr/local/bin/harness-opencode.sh "$WD"
-[ "${SESSION_HARNESS:-claude}" = "paseo-claude" ] && exec /usr/local/bin/harness-paseo-claude.sh "$WD"
-[ "${SESSION_HARNESS:-claude}" = "openclaw" ] && exec /usr/local/bin/harness-openclaw.sh "$WD"
-[ "${SESSION_HARNESS:-claude}" = "aviary" ] && exec /usr/local/bin/harness-aviary.sh "$WD"
-[ "${SESSION_HARNESS:-claude}" = "dsh" ] && exec /usr/local/bin/harness-dsh.sh "$WD"
+[ "${SESSION_HARNESS:-aviary}" = "opencode" ] && exec /usr/local/bin/harness-opencode.sh "$WD"
+[ "${SESSION_HARNESS:-aviary}" = "aviary" ] && exec /usr/local/bin/harness-aviary.sh "$WD"
+[ "${SESSION_HARNESS:-aviary}" = "dsh" ] && exec /usr/local/bin/harness-dsh.sh "$WD"
+[ "${SESSION_HARNESS:-aviary}" = "antigravity" ] && exec /usr/local/bin/harness-antigravity "$WD"
 
 # Pre-accept two interactive dialogs that would otherwise block the tmux-TTY remote-control
 # host forever (a blocked host never writes its session registry, so the dashboard shows
