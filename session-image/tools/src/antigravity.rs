@@ -730,7 +730,14 @@ fn newest_conversation() -> Option<(String, PathBuf)> {
     let dir = Path::new(AGY_DATA).join("brain");
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let id = e.file_name().to_string_lossy().to_string();
-        let p = e.path().join(".system_generated/logs/transcript.jsonl");
+        let full = e
+            .path()
+            .join(".system_generated/logs/transcript_full.jsonl");
+        let p = if full.exists() {
+            full
+        } else {
+            e.path().join(".system_generated/logs/transcript.jsonl")
+        };
         let Ok(m) = fs::metadata(&p).and_then(|m| m.modified()) else {
             continue;
         };
@@ -1031,7 +1038,14 @@ fn export_transcripts(wd: &Path) {
         .flatten()
     {
         let id = e.file_name().to_string_lossy().to_string();
-        let src = e.path().join(".system_generated/logs/transcript.jsonl");
+        let full = e
+            .path()
+            .join(".system_generated/logs/transcript_full.jsonl");
+        let src = if full.exists() {
+            full
+        } else {
+            e.path().join(".system_generated/logs/transcript.jsonl")
+        };
         let Ok(m) = fs::metadata(&src) else {
             continue;
         };

@@ -391,9 +391,12 @@ for f in /home/sandbox/.claude/projects/-workspace/*.jsonl; do
   d="$1/$(basename "$f")"
   if [ ! -f "$d" ] || [ "$f" -nt "$d" ]; then cp "$f" "$d.tmp" && mv "$d.tmp" "$d"; fi
 done
-for f in /home/sandbox/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl; do
+for dir in /home/sandbox/.gemini/antigravity-cli/brain/*/.system_generated/logs; do
+  [ -d "$dir" ] || continue
+  f="$dir/transcript_full.jsonl"
+  [ -f "$f" ] || f="$dir/transcript.jsonl"
   [ -f "$f" ] || continue
-  cid="$(basename "$(dirname "$(dirname "$(dirname "$f")")")")"
+  cid="$(basename "$(dirname "$(dirname "$dir")")")"
   d="$1/antigravity-$cid.jsonl"
   if [ ! -f "$d" ] || [ "$f" -nt "$d" ]; then cp "$f" "$d.tmp" && mv "$d.tmp" "$d"; fi
 done

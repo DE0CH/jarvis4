@@ -247,6 +247,24 @@ impl Router {
             std::thread::spawn(move || r.pause_run(&sid, &m, None, a.restart, unlock, op));
         } else if j.kind == "starting" && s.kernel.is_some() {
             std::thread::spawn(move || r.kernel_continue(&sid, unlock));
+        } else if j.kind == "thawing" && s.state == "frozen" {
+            std::thread::spawn(move || {
+                let _done = crate::flows::scopeguard(move || unlock.call());
+                if let Err(e) = r.thaw(
+                    &sid,
+                    "Deyao (a message or an answer in the chat, or Resume)",
+                ) {
+                    crate::logf!("[time-machine] {sid}: carried-on thaw failed: {e}");
+                    r.st.do_(|p| {
+                        if let Some(x) = p.sessions.get_mut(&sid)
+                            && x.state == "frozen"
+                        {
+                            x.waiting.clear();
+                            x.error = format!("thaw failed: {e}");
+                        }
+                    });
+                }
+            });
         } else if j.kind == "mode" && s.state == "started" {
             let Ok(wj) = self.ops.start_job(&j.session, "permission-mode") else {
                 unlock.call();

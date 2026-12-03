@@ -64,9 +64,9 @@ function SessionPill({ m }: { m: Session }) {
   }
   return <Pill kind="dim">{m.state}</Pill>;
 }
-// what a moving session waits on, in plain words (router Session.waiting): a line that wraps inside its card
+// what a moving or busy session waits on, in plain words (router Session.waiting): a line that wraps inside its card
 function MovingDetail({ m }: { m: Session }) {
-  if (!MOVING[m.state] || !m.waiting) return null;
+  if ((!MOVING[m.state] && !m.busy) || !m.waiting) return null;
   return <P size={1} color={m.state === "destroying" ? "red" : "amber"} mb={1} id={"session-waiting-" + m.id}>{`${m.waiting[0].toUpperCase()}${m.waiting.slice(1)}`}</P>;
 }
 // the headed sections: a paused session that will wake on its own is not "just paused"
@@ -136,7 +136,7 @@ export const resumeSession = (id: string) => exclusive("s:" + id, async () => {
     // a resume in another permission mode than the line's cert is a change the iPhone approves (signed)
     let a: Approval | undefined;
     // (or one the core won't answer by itself; a failed new line's start asked again is a new-session approval)
-    await refreshUntil((s) => !!(a = s.approvals.find((x) => (x.kind === "resume-upgrade" || x.kind === "new-session") && x.session === id)) || ["started", "initialising", "failed", "paused"].includes(find(s, id)?.state || ""), 120000);
+    await refreshUntil((s) => !!(a = s.approvals.find((x) => (x.kind === "resume-upgrade" || x.kind === "new-session") && x.session === id)) || find(s, id)?.busy?.kind === "thawing" || ["started", "initialising", "failed", "paused"].includes(find(s, id)?.state || ""), 120000);
     if (a) review(a);
     settle(30000);
   } catch (e: any) { failed(e); await refresh(false); }

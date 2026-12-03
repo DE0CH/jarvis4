@@ -477,3 +477,42 @@ fn idle_autopilot_freezes_fabric_and_spot_budget_rates() {
     let (sp, ok2) = aws_instance_rate_for(AWS_FABRIC_REGION, "m7i.xlarge", true);
     assert!(ok1 && ok2 && sp < od * 0.5, "spot={sp} od={od}");
 }
+
+#[test]
+fn frozen_tick_thaws_when_until_is_overdue_and_resets_idle_clock() {
+    let _s = serial();
+    let f = FakeHermit::install("frozen");
+    let r = new_test_router();
+    fabric_session(&r, "sOver", "x10");
+    let past = GoTime::now().add(time::Duration::minutes(-5)).utc();
+    r.st.do_(|d| {
+        if let Some(s) = d.sessions.get_mut("sOver") {
+            s.state = "frozen".into();
+            s.live = Some(crate::autopilot::Liveness {
+                idle_since: GoTime::now().add(time::Duration::hours(-2)).utc(),
+                idle_status_at: 12345,
+                ..Default::default()
+            });
+            s.time_machine = Some(crate::timemachine::TimeMachine {
+                since: GoTime::now().add(time::Duration::hours(-1)).utc(),
+                until: Some(past),
+                ..Default::default()
+            });
+        }
+    });
+    r.frozen_tick();
+    assert!(f.saw("POST /v1/conversations/c-sOver/sandbox/thaw"));
+    let s =
+        r.st.read(|d| d.sessions.get("sOver").cloned().unwrap_or_default());
+    assert_eq!(s.state, "started");
+    assert_eq!(
+        s.time_machine.as_ref().map(|t| t.why.as_str()),
+        Some("the time")
+    );
+    let live = s.live.as_ref().expect("live");
+    assert!(
+        live.idle_since.since() < time::Duration::seconds(30),
+        "idle_since should reset on thaw"
+    );
+    assert_eq!(live.idle_status_at, 0);
+}

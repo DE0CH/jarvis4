@@ -1357,18 +1357,10 @@ impl Router {
     // ---- resume ---------------------------------------------------------------------------------------------
 
     pub fn resume(self: &Arc<Self>, id: &str, upgrade: bool) -> Result<()> {
-        // a frozen session (timemachine.rs) is thawed: its machine goes on where it stopped. In the background: a thaw
-        // may wait minutes for a host and a restore, and the app's tap or the chat's ask returns at once, as a resume does
+        // a frozen session (timemachine.rs) is thawed: its machine goes on where it stopped. In the background under
+        // the "thawing" job lock so the UI shows live progress and repeated taps/replicas never race.
         if self.session_state(id).0 == "frozen" {
-            let r = self.clone();
-            let id = id.to_string();
-            std::thread::spawn(move || {
-                if let Err(e) = r.thaw(&id, "Deyao (a message or an answer in the chat, or Resume)")
-                {
-                    crate::logf!("[time-machine] {id}: the thaw failed: {e}");
-                }
-            });
-            return Ok(());
+            return self.thaw_async(id, "Deyao (a message or an answer in the chat, or Resume)");
         }
         let unlock = self.lock(id, "starting")?;
         let s: Session = self

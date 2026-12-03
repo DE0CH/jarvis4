@@ -253,15 +253,15 @@ fn hermit_call(method: &str, path: &str, body: Option<&Value>) -> Result<(u16, V
     f(method, path, body)
 }
 
-/// the conversation's sandbox state at the fabric hermit ("" when it has none)
-pub fn hermit_sandbox_state(conversation: &str) -> Result<String> {
+/// the conversation's sandbox `(state, phase)` at the fabric hermit (`("", "")` when it has none)
+pub fn hermit_sandbox_info(conversation: &str) -> Result<(String, String)> {
     let (code, b) = hermit_call(
         "GET",
         &format!("/v1/conversations/{conversation}/sandbox"),
         None,
     )?;
     if code == 404 {
-        return Ok(String::new());
+        return Ok((String::new(), String::new()));
     }
     if code / 100 != 2 {
         return Err(anyhow!(
@@ -270,17 +270,37 @@ pub fn hermit_sandbox_state(conversation: &str) -> Result<String> {
         ));
     }
     let v: Value = serde_json::from_slice(&b).map_err(|e| anyhow!("hermit: {e}"))?;
-    // Go's json.Unmarshal into struct{ State string } matches the key case-insensitively
-    let state = v
-        .as_object()
-        .and_then(|o| {
-            o.iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case("state"))
-                .map(|(_, v)| v)
-        })
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    Ok(state.to_string())
+    let pick = |name: &str| -> String {
+        v.as_object()
+            .and_then(|o| {
+                o.iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .map(|(_, v)| v)
+            })
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    Ok((pick("state"), pick("phase")))
+}
+
+/// the conversation's sandbox state at the fabric hermit ("" when it has none)
+pub fn hermit_sandbox_state(conversation: &str) -> Result<String> {
+    hermit_sandbox_info(conversation).map(|(st, _)| st)
+}
+
+fn thaw_phase_waiting(phase: &str) -> String {
+    match phase {
+        "capacity" => "waking from time machine (waiting for fabric capacity)…".into(),
+        "workspace" => "waking from time machine (preparing workspace)…".into(),
+        "placing" => "waking from time machine (placing on fabric host)…".into(),
+        "host" => "waking from time machine (launching fabric host)…".into(),
+        "image" => "waking from time machine (pulling sandbox image)…".into(),
+        "creating" | "create" => "waking from time machine (restoring sandbox snapshot)…".into(),
+        "supervisor" => "waking from time machine (reconnecting supervisor)…".into(),
+        "" => "waking from time machine…".into(),
+        other => format!("waking from time machine ({other})…"),
+    }
 }
 
 /// what a delivery of this kind is, in the command's words
@@ -312,6 +332,15 @@ pub fn thaw_sandbox(conv: &str) -> Result<()> {
 }
 
 pub fn thaw_sandbox_within(conv: &str, wait_max: Duration, every: Duration) -> Result<()> {
+    thaw_sandbox_progress(conv, wait_max, every, |_| {})
+}
+
+pub fn thaw_sandbox_progress(
+    conv: &str,
+    wait_max: Duration,
+    every: Duration,
+    mut on_phase: impl FnMut(&str),
+) -> Result<()> {
     let path = format!("/v1/conversations/{conv}/sandbox/thaw");
     let (code, b) = hermit_call("POST", &path, None)?;
     if code / 100 != 2 {
@@ -321,11 +350,15 @@ pub fn thaw_sandbox_within(conv: &str, wait_max: Duration, every: Duration) -> R
         ));
     }
     let deadline = Instant::now() + wait_max;
+    let mut last_phase = String::new();
     loop {
-        let st = hermit_sandbox_state(conv);
-        if let Ok(st) = &st {
+        if let Ok((st, phase)) = hermit_sandbox_info(conv) {
             if st == "ready" {
                 return Ok(());
+            }
+            if st == "starting" && phase != last_phase {
+                last_phase = phase.clone();
+                on_phase(&phase);
             }
             if st == "frozen" {
                 // a freeze that finished after the first thaw: ask again
@@ -334,7 +367,7 @@ pub fn thaw_sandbox_within(conv: &str, wait_max: Duration, every: Duration) -> R
             if st.is_empty() || st == "gone" || st == "releasing" {
                 return Err(anyhow!(
                     "the session's sandbox is {} at the fabric: it could not come back",
-                    crate::flows::or_state(st)
+                    crate::flows::or_state(&st)
                 ));
             }
         }
@@ -450,6 +483,49 @@ impl Router {
         Ok(tm)
     }
 
+    /// Start thawing a frozen session in the background under the distributed `"thawing"` job lock.
+    /// Idempotent when already thawing so repeated Resume clicks never race or spawn duplicate thaw threads.
+    pub fn thaw_async(self: &Arc<Self>, sid: &str, why: &str) -> Result<()> {
+        if self.ops.busy_of(sid).is_some_and(|b| b.kind == "thawing") {
+            return Ok(());
+        }
+        let unlock = match self.lock(sid, "thawing") {
+            Ok(u) => u,
+            Err(e) => {
+                if self.job_busy(sid) {
+                    return Ok(());
+                }
+                return Err(e);
+            }
+        };
+        self.st.do_(|p| {
+            if let Some(s) = p.sessions.get_mut(sid)
+                && s.state == "frozen"
+            {
+                s.waiting = thaw_phase_waiting("");
+                s.error.clear();
+            }
+        });
+        let r = self.clone();
+        let sid = sid.to_string();
+        let why = why.to_string();
+        std::thread::spawn(move || {
+            let _done = crate::flows::scopeguard(move || unlock.call());
+            if let Err(e) = r.thaw(&sid, &why) {
+                crate::logf!("[time-machine] {sid}: the thaw failed: {e}");
+                r.st.do_(|p| {
+                    if let Some(s) = p.sessions.get_mut(&sid)
+                        && s.state == "frozen"
+                    {
+                        s.waiting.clear();
+                        s.error = format!("thaw failed: {e}");
+                    }
+                });
+            }
+        });
+        Ok(())
+    }
+
     /// a frozen session comes back (hermit resumes it in place, or restores it from S3 on any host), and is `started`
     /// again once hermit has it running; why is what the machine's command reports
     pub fn thaw(&self, sid: &str, why: &str) -> Result<()> {
@@ -471,7 +547,14 @@ impl Router {
             return Ok(());
         }
         crate::logf!("[time-machine] {sid} thawing ({why})");
-        thaw_sandbox(&conv)?;
+        self.set_waiting(sid, &thaw_phase_waiting(""));
+        let res = thaw_sandbox_progress(&conv, THAW_WAIT_MAX, Duration::from_secs(3), |phase| {
+            self.set_waiting(sid, &thaw_phase_waiting(phase));
+        });
+        if let Err(e) = res {
+            self.set_waiting(sid, "");
+            return Err(e);
+        }
         self.back(sid, why);
         Ok(())
     }
@@ -497,6 +580,13 @@ impl Router {
             };
             if s.state == "frozen" {
                 s.state = "started".into();
+                s.waiting.clear();
+                s.error.clear();
+                if let Some(l) = s.live.as_mut() {
+                    // Reset idle clock on thaw so autofreeze counts from when the session actually came back.
+                    l.idle_since = now;
+                    l.idle_status_at = 0;
+                }
                 if s.time_machine.is_none() {
                     s.time_machine = Some(TimeMachine {
                         since: now,
@@ -515,9 +605,10 @@ impl Router {
     }
 
     /// one pass of frozen_loop: each frozen session hermit runs again is back, one hermit no longer has is failed,
-    /// and any session waiting on a GitHub CI condition thaws as soon as CI completes or fails fast.
+    /// any session whose `until` timer has passed is thawed as a safety net, and any session waiting on a GitHub CI
+    /// condition thaws as soon as CI completes or fails fast.
     pub fn frozen_tick(&self) {
-        let all: Vec<(String, String, Option<GithubWait>)> = self.st.read(|p| {
+        let all: Vec<(String, String, Option<GoTime>, Option<GithubWait>)> = self.st.read(|p| {
             p.sessions
                 .iter()
                 .filter(|(_, s)| s.state == "frozen")
@@ -526,14 +617,15 @@ impl Router {
                         (
                             id.clone(),
                             f.conversation.clone(),
+                            s.time_machine.as_ref().and_then(|tm| tm.until),
                             s.time_machine.as_ref().and_then(|tm| tm.github.clone()),
                         )
                     })
                 })
                 .collect()
         });
-        for (id, conv, gh) in all {
-            let Ok(st) = hermit_sandbox_state(&conv) else {
+        for (id, conv, until, gh) in all {
+            let Ok((st, phase)) = hermit_sandbox_info(&conv) else {
                 continue;
             };
             match frozen_verdict(&st) {
@@ -544,6 +636,7 @@ impl Router {
                             && s.state == "frozen"
                         {
                             s.state = "failed".into();
+                            s.waiting.clear();
                             s.error = "its frozen sandbox is gone from the fabric (Resume starts it from its files)"
                                 .into();
                             s.failed_at = Some(GoTime::now());
@@ -552,6 +645,23 @@ impl Router {
                     crate::logf!("[time-machine] {id}: its frozen sandbox is gone at the fabric");
                 }
                 _ => {
+                    if st == "starting" {
+                        // hermit is already thawing (either from until or manual wake): surface its phase in the UI
+                        self.set_waiting(&id, &thaw_phase_waiting(&phase));
+                        continue;
+                    }
+                    // Safety net: if `until` passed >30s ago and hermit still lists the sandbox as `frozen`, ask hermit
+                    // to thaw it so a missed wake_due never strands the session.
+                    if st == "frozen"
+                        && let Some(u) = until
+                        && u.since() >= time::Duration::seconds(30)
+                        && !self.busy(&id)
+                    {
+                        if let Err(e) = self.thaw(&id, "the time") {
+                            crate::logf!("[time-machine] {id}: overdue until thaw failed: {e:#}");
+                        }
+                        continue;
+                    }
                     if let Some(wait) = gh {
                         let poll_now = {
                             let mut map = LAST_GH_POLL.lock().unwrap_or_else(|e| e.into_inner());

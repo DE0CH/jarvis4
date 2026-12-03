@@ -368,7 +368,7 @@ pub fn snippet(t: &Tail) -> Option<TailMessage> {
 
 // ---- inside a snapshot (a tar relative to $HOME) --------------------------------------------------------------
 
-/// .claude/projects/<project>/<id>.jsonl or .gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl
+/// .claude/projects/<project>/<id>.jsonl or .gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript[_full].jsonl
 pub fn is_transcript(name: &str) -> bool {
     let name = crate::util::path_clean(name);
     let parts: Vec<&str> = name.split('/').collect();
@@ -383,7 +383,7 @@ pub fn is_transcript(name: &str) -> bool {
             && !parts[3].is_empty()
             && parts[4] == ".system_generated"
             && parts[5] == "logs"
-            && parts[6] == "transcript.jsonl")
+            && (parts[6] == "transcript_full.jsonl" || parts[6] == "transcript.jsonl"))
 }
 
 /// the last n bytes of what is written into it
@@ -444,7 +444,7 @@ pub fn read_snapshot_facts_from(f: &mut dyn Read) -> Result<SnapshotFacts> {
     let gz = crate::snapformat::open_snap_reader(f)?;
     let mut tr = tar::Archive::new(gz);
     let mut out = SnapshotFacts::default();
-    let mut newest: Option<u64> = None;
+    let mut newest: Option<(u64, bool)> = None;
     let mut newest_tail: Option<Vec<u8>> = None;
     let mut all: Vec<(String, u64)> = vec![];
     for e in tr.entries()? {
@@ -457,10 +457,24 @@ pub fn read_snapshot_facts_from(f: &mut dyn Read) -> Result<SnapshotFacts> {
         let mtime = h.mtime().unwrap_or(0);
         if is_transcript(&name) {
             all.push((name.clone(), mtime));
-            if newest_tail.is_none() || newest.is_none_or(|n| mtime >= n) {
+            // Prefer transcript_full.jsonl over compact transcript.jsonl at the same mtime (or within 2s)
+            let is_full = name.ends_with("/transcript_full.jsonl");
+            let wins = match newest {
+                None => true,
+                Some((n, prev_full)) => {
+                    if is_full && !prev_full && mtime + 2 >= n {
+                        true
+                    } else if !is_full && prev_full && n + 2 >= mtime {
+                        false
+                    } else {
+                        mtime >= n
+                    }
+                }
+            };
+            if newest_tail.is_none() || wins {
                 let mut tb = TailBuf::new(TAIL_BYTES);
                 std::io::copy(&mut e, &mut tb)?;
-                newest = Some(mtime);
+                newest = Some((mtime, is_full));
                 newest_tail = Some(tb.bytes());
             }
         } else if name == crate::archive::CHANGES_FILE {
@@ -498,6 +512,9 @@ mod tests {
         assert!(!is_transcript(".claude/projects/p/q/x.jsonl"));
         assert!(is_transcript(
             ".gemini/antigravity-cli/brain/abc-123/.system_generated/logs/transcript.jsonl"
+        ));
+        assert!(is_transcript(
+            ".gemini/antigravity-cli/brain/abc-123/.system_generated/logs/transcript_full.jsonl"
         ));
     }
 

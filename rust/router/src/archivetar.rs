@@ -105,6 +105,14 @@ fn transcript_archive_name(name: &str) -> String {
         && parts[0] == ".gemini"
         && parts[1] == "antigravity-cli"
         && parts[2] == "brain"
+        && parts[6] == "transcript_full.jsonl"
+    {
+        return format!("transcript-antigravity-{}-full.jsonl", parts[3]);
+    }
+    if parts.len() == 7
+        && parts[0] == ".gemini"
+        && parts[1] == "antigravity-cli"
+        && parts[2] == "brain"
         && parts[6] == "transcript.jsonl"
     {
         return format!("transcript-antigravity-{}.jsonl", parts[3]);
