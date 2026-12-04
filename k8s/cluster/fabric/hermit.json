@@ -7,7 +7,7 @@
   "prompt": { "instructions": "/etc/hermit/config/system-prompt.md", "rules": "/etc/hermit/config/sandbox-rules.md",
               "title": "/etc/hermit/config/title-system.md" },
   "sandbox": {
-    "image": "ghcr.io/de0ch/jarvis4-session-fabric:sha-44c061e1ffd4@sha256:aba91a7e6985ede681cb8699ed9d36d710990e196eb2783e0f82acfadb95b088",
+    "image": "ghcr.io/de0ch/jarvis4-session-fabric:sha-538d9cffe92d@sha256:130f2a02c9ec4684764bddd657c966471f3fb4197d57427228c70da4775a7e6e",
     "cpu": 2, "memory": "7Gi", "pids": 32768, "openFiles": 65536,
     "maxActive": 10, "idleMinutes": 525600, "maxLifetimeHours": 8760, "lifetimeGraceMinutes": 60, "silenceSeconds": 31536000,
     "capacityWaitSeconds": 300, "hostWaitSeconds": 600, "supervisorWaitSeconds": 3600, "startDeadlineSeconds": 4200,
