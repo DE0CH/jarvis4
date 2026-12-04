@@ -244,10 +244,11 @@ pub fn fabric_machine_state(conversation: &str, machine: &str) -> Result<String>
 }
 
 impl Router {
-    /// the image a new source of the session names: the fabric image for a fabric session, else the session image
-    /// (the phone checks CI's signature over either: ios KernelChecks.pinned)
+    /// the image a new source of the session names: the bigger fabric image (with aviary's sandbox pre-unpacked)
+    /// for fabric and aws sessions, else the <8 GiB session image for Fly (the phone checks CI's signature over
+    /// either: ios KernelChecks.pinned)
     pub fn source_image(&self, s: &Session) -> String {
-        if self.runner_of(s) == "fabric" {
+        if matches!(self.runner_of(s).as_str(), "fabric" | "aws") {
             let f = env("FABRIC_SESSION_IMAGE");
             if !f.is_empty() {
                 return f;

@@ -411,6 +411,19 @@ fn fabric_refuses() {
         .map(|e| format!("{e:#}"))
         .unwrap_or_default();
     assert!(e.contains(SESSION_REPO), "the fabric image on Fly: {e}");
+    // AWS accepts the fabric image (fails later on missing AWS credentials, not on the image check)
+    let mut ai = f.fabric_input(CID_A);
+    ai.runner = "aws".into();
+    ai.fabric = None;
+    let e = sp
+        .spawn(&ai)
+        .err()
+        .map(|e| format!("{e:#}"))
+        .unwrap_or_default();
+    assert!(
+        !e.contains("the source's image"),
+        "the fabric image on AWS should pass the image check: {e}"
+    );
     for bad in [
         None,
         Some(""),

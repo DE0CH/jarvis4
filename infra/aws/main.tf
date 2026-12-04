@@ -37,7 +37,7 @@ variable "aws_secret_key" {
 
 # Flatcar stable, pinned per region in flatcar.json (bake.sh reads it too; a bump is a commit: `aws ec2 describe-images
 # --owners 075585003325 --filters Name=name,Values=Flatcar-stable-<version>-hvm` in each region). Instances that are up
-# keep theirs. A region's template boots the AMI bake.sh baked for the pinned session image (SESSION_IMAGE in the
+# keep theirs. A region's template boots the AMI bake.sh baked for the pinned session image (FABRIC_SESSION_IMAGE in the
 # router's manifest) when there is one, else this Flatcar (the session unit then pulls the image, ~3 min).
 locals {
   # every jarvis4 resource carries app=jarvis4, a cost allocation tag activated in Billing (2026-11-04), so AWS's own
@@ -46,7 +46,7 @@ locals {
   billing_tags  = { app = "jarvis4" }
   flatcar       = jsondecode(file("${path.module}/flatcar.json"))
   amis          = local.flatcar.amis
-  session_image = regex("SESSION_IMAGE, value: \"([^\"]+)\"", file("${path.module}/../../k8s/cluster/router/router.yaml"))[0]
+  session_image = regex("name: FABRIC_SESSION_IMAGE, value: \"([^\"]+)\"", file("${path.module}/../../k8s/cluster/router/router.yaml"))[0]
 }
 
 provider "aws" {

@@ -310,13 +310,17 @@ pub fn object(id: &str) -> Object {
     Object(format!("{}-{id}", runner_of(id)))
 }
 
-/// the digest of the image a machine of this runner may run: the fabric's image on the fabric, the session image
-/// elsewhere; "" for any other reference
+/// the digest of the image a machine of this runner may run: the fabric image on the fabric, either the fabric
+/// image (with aviary's sandbox pre-unpacked) or the session image on AWS, and only the <8 GiB session image on
+/// Fly; "" for any other reference
 fn machine_image_digest(runner: &str, r: &str) -> String {
-    if runner == "fabric" {
-        fabric_image_digest(r)
-    } else {
-        image_digest(r)
+    match runner {
+        "fabric" => fabric_image_digest(r),
+        "aws" => {
+            let d = fabric_image_digest(r);
+            if d.is_empty() { image_digest(r) } else { d }
+        }
+        _ => image_digest(r),
     }
 }
 
@@ -607,20 +611,15 @@ impl Spawner {
             _ => return Err(fail(400, "a spawn is from a cert into a source")),
         };
         let content = c.source.clone().unwrap_or_else(empty_source);
-        if i.runner == "fabric" {
-            if fabric_image_digest(&content.image).is_empty() {
-                return Err(fail(
-                    400,
-                    format!(
-                        "the source's image isn't {} pinned by digest",
-                        fabric::FABRIC_REPO
-                    ),
-                ));
-            }
-        } else if image_digest(&content.image).is_empty() {
+        if machine_image_digest(&i.runner, &content.image).is_empty() {
+            let want = match i.runner.as_str() {
+                "fabric" => fabric::FABRIC_REPO.to_string(),
+                "aws" => format!("{} or {}", fabric::FABRIC_REPO, SESSION_REPO),
+                _ => SESSION_REPO.to_string(),
+            };
             return Err(fail(
                 400,
-                format!("the source's image isn't {SESSION_REPO} pinned by digest"),
+                format!("the source's image isn't {want} pinned by digest"),
             ));
         }
         let (kind, cpus, mem) = size_guest(&i.size);

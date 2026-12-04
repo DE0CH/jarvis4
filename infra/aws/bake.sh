@@ -68,7 +68,7 @@ run() {
   [ -n "${GITHUB_RUN_ID:-}" ] && owner=",{Key=jarvis4_owner,Value=github-run:$GITHUB_RUN_ID}"
   aws ec2 run-instances --region "$region" --launch-template "LaunchTemplateName=$TEMPLATE" --image-id "$1" \
     --instance-type "$2" --instance-initiated-shutdown-behavior "$3" --user-data "fileb://$4" \
-    --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"VolumeSize":20,"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":true}}]' \
+    --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"VolumeSize":30,"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":true}}]' \
     --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$5},{Key=$BAKE_TAG,Value=$image},{Key=app,Value=jarvis4}$owner]" \
     --query 'Instances[0].InstanceId' --output text
 }
@@ -84,7 +84,7 @@ drop_ami() {
 
 bake() {
   region=$1 image=$2
-  [[ $image =~ ^ghcr\.io/de0ch/jarvis4-session(:[a-z0-9.-]+)?@sha256:[0-9a-f]{64}$ ]] || { fail "not a pinned session image: $image"; exit 1; }
+  [[ $image =~ ^ghcr\.io/de0ch/jarvis4-session(-fabric)?(:[a-z0-9.-]+)?@sha256:[0-9a-f]{64}$ ]] || { fail "not a pinned session image: $image"; exit 1; }
   have=$(aws ec2 describe-images --region "$region" --owners self --filters "Name=tag:$IMAGE_TAG,Values=$image" Name=state,Values=available --query 'Images[0].ImageId' --output text)
   if [[ $have == ami-* ]]; then log "baked already: $have"; echo "$have"; return; fi
   flatcar=$(jq -r --arg r "$region" '.amis[$r]' "$here/flatcar.json")
