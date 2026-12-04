@@ -570,9 +570,8 @@ fn vanished_frozen_sandbox_marks_lost_and_clears_frozen_conversation() {
 fn vanished_frozen_fabric_kernel_session_resumes_without_prior_snapshot() {
     use super::kernelline::{kernel_session, lost_rig};
 
-    let _s = serial();
-    let _f = FakeHermit::install("");
     let (kr, sid, m1) = lost_rig();
+    let _f = FakeHermit::install("");
     // Simulate a frozen fabric session whose first machine never paused (no signed snapshot)
     // and then vanished at the fabric while frozen.
     kr.st.do_(|d| {
