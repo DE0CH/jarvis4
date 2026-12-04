@@ -5,6 +5,10 @@
 # roster and root key, its own address, JARVIS2_RUNNER=fabric, JARVIS2_MACHINE_ID) to that token at the same address.
 # Then the session image's own boot, with that env and nothing of hermit's (the fabric gives direct egress: no proxy).
 set -euo pipefail
+# On AWS (not the fabric), the spawner already put the machine's full env in /etc/jarvis4/session.env (JARVIS2_RUNNER=aws).
+if [ "${JARVIS2_RUNNER:-}" = "aws" ]; then
+  exec /usr/local/bin/jarvis-machine boot "$@"
+fi
 proxy="${HTTP_PROXY:-${http_proxy:-}}"
 [[ "$proxy" =~ ^http://sbx:(hst1\.[A-Za-z0-9._-]+)@([0-9.]+:[0-9]+)/?$ ]] \
   || { echo "fabric-entrypoint: no sandbox token in the boot environment's proxy URL" >&2; exec sleep infinity; }

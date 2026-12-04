@@ -373,6 +373,20 @@ impl DiscordClient {
         self.lock().names.clear();
     }
 
+    /// true when the channel exists in our guild and has zero messages (nothing to archive or lose).
+    /// None when the channel is already gone (404).
+    pub fn channel_empty(&self, id: &str) -> Result<Option<bool>> {
+        if self.get_channel(id)?.is_none() {
+            return Ok(None);
+        }
+        let b = self
+            .req("GET", &format!("/channels/{id}/messages?limit=1"), None)?
+            .unwrap_or_default();
+        let page: Vec<Value> =
+            serde_json::from_slice(&b).map_err(|e| anyhow!("discord messages: {e}"))?;
+        Ok(Some(page.is_empty()))
+    }
+
     pub fn delete_channel(&self, id: &str) -> Result<bool> {
         let r = self.req("DELETE", &format!("/channels/{id}"), None);
         self.lock().names.remove(id);
@@ -813,7 +827,23 @@ pub fn discord_env(r: &Arc<Router>, s: &Session, e: &mut BTreeMap<String, String
     e.insert("LOBSTER_CHANNEL".into(), ch.id);
 }
 
-/// the destroy hook: the channel goes once its archive holds it; otherwise it is kept and Deyao told
+fn delete_channel_with_retry(disc: &DiscordClient, id: &str) -> Result<bool> {
+    let waits = [Duration::from_secs(2), Duration::from_secs(5)];
+    let mut attempt = 0;
+    loop {
+        match disc.delete_channel(id) {
+            Ok(v) => return Ok(v),
+            Err(_) if attempt < waits.len() => {
+                (disc.sleep)(waits[attempt]);
+                attempt += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// the destroy hook: the channel goes once its archive holds it (or when it has no messages / is already gone);
+/// otherwise a non-empty unarchived channel is kept and Deyao told
 pub fn discord_destroy(r: &Arc<Router>, s: &Session) {
     let Some(disc) = r.disc().filter(|d| d.channels) else {
         return;
@@ -829,26 +859,66 @@ pub fn discord_destroy(r: &Arc<Router>, s: &Session) {
                 Some(Err(e)) => e,
                 _ => "the session has no archive".to_string(),
             };
-            crate::logf!(
-                "[discord] {}: channel {} NOT exported, kept: {why}",
-                s.id,
-                s.discord_channel
-            );
-            r.dm(&format!(
-                "Jarvis 4: the Discord channel of destroyed session {} wasn't exported ({why}); it is kept: https://discord.com/channels/{}/{}",
-                jarvis_go::fmt::go_quote(&session_title(s)),
-                disc.guild,
-                s.discord_channel
-            ));
-            return;
+            match disc.channel_empty(&s.discord_channel) {
+                Ok(None) => {
+                    crate::logf!(
+                        "[discord] {}: channel {} already gone ({why})",
+                        s.id,
+                        s.discord_channel
+                    );
+                    return;
+                }
+                Ok(Some(true)) => {
+                    if let Err(e) = delete_channel_with_retry(&disc, &s.discord_channel) {
+                        crate::logf!(
+                            "[discord] {}: empty channel {} NOT deleted ({why}): {e:#}",
+                            s.id,
+                            s.discord_channel
+                        );
+                        r.dm(&format!(
+                            "Jarvis 4: failed to delete empty Discord channel of destroyed session {} ({e:#}): https://discord.com/channels/{}/{}",
+                            jarvis_go::fmt::go_quote(&session_title(s)),
+                            disc.guild,
+                            s.discord_channel
+                        ));
+                    } else {
+                        crate::logf!(
+                            "[discord] {}: empty channel {} deleted without archive ({why})",
+                            s.id,
+                            s.discord_channel
+                        );
+                    }
+                    return;
+                }
+                Ok(Some(false)) | Err(_) => {
+                    crate::logf!(
+                        "[discord] {}: channel {} NOT exported, kept: {why}",
+                        s.id,
+                        s.discord_channel
+                    );
+                    r.dm(&format!(
+                        "Jarvis 4: the Discord channel of destroyed session {} wasn't exported ({why}); it is kept: https://discord.com/channels/{}/{}",
+                        jarvis_go::fmt::go_quote(&session_title(s)),
+                        disc.guild,
+                        s.discord_channel
+                    ));
+                    return;
+                }
+            }
         }
     };
-    if let Err(e) = disc.delete_channel(&s.discord_channel) {
+    if let Err(e) = delete_channel_with_retry(&disc, &s.discord_channel) {
         crate::logf!(
             "[discord] {}: channel {} exported but NOT deleted: {e:#}",
             s.id,
             s.discord_channel
         );
+        r.dm(&format!(
+            "Jarvis 4: exported Discord channel of destroyed session {}, but deleting it failed ({e:#}): https://discord.com/channels/{}/{}",
+            jarvis_go::fmt::go_quote(&session_title(s)),
+            disc.guild,
+            s.discord_channel
+        ));
         return;
     }
     crate::logf!(

@@ -166,8 +166,14 @@ fn fabric_env_endpoint() {
             runner: "fly".into(),
             ..Default::default()
         };
+        let aws = Session {
+            runner: "aws".into(),
+            ..Default::default()
+        };
         assert!(
-            r.source_image(&fabric) == img && r.source_image(&fly) == r.cfg.session_image,
+            r.source_image(&fabric) == img
+                && r.source_image(&aws) == img
+                && r.source_image(&fly) == r.cfg.session_image,
             "the source image by runner"
         );
         // offered on the New session page with a fabric hermit

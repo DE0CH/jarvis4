@@ -431,6 +431,8 @@ jobs:
           SIG="$(printf '%s' "jarvis2-session-image $F" | openssl dgst -sha256 -sign "$k" | base64 -w0)"; rm -f "$k"
           sed -i -E "s#(name: FABRIC_SESSION_IMAGE_SIG, value: \")[^\"]*#\1$SIG#" "$RF"
           grep -q "FABRIC_SESSION_IMAGE_SIG, value: \"$SIG\"" "$RF" || { echo "$RF has no FABRIC_SESSION_IMAGE_SIG line"; exit 1; }
+          f=k8s/cluster/router/session-image-sigs.txt
+          grep -q "^$F " "$f" || echo "$F $SIG" >> "$f"
           git diff --quiet && exit 0
           git config user.name "jarvis4-ci"; git config user.email "ci@jarvis4.invalid"
           git commit -qam "images: pin the fabric image $T [skip ci]"

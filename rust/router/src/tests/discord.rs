@@ -22,6 +22,8 @@ pub struct FakeDiscordState {
     pub calls: Vec<String>,
     /// "METHOD path" → 429s still to answer
     pub rate: BTreeMap<String, u32>,
+    /// "METHOD path" → 500s still to answer
+    pub fail: BTreeMap<String, u32>,
     pub next: u64,
 }
 
@@ -71,6 +73,12 @@ pub fn fake_discord() -> FakeDiscord {
             *n -= 1;
             w.write_header(429);
             w.write_str(r#"{"retry_after":0.25,"global":false}"#);
+            return;
+        }
+        if let Some(n) = f.fail.get_mut(&key).filter(|n| **n > 0) {
+            *n -= 1;
+            w.write_header(500);
+            w.write_str(r#"{"message":"transient error"}"#);
             return;
         }
         let p: Vec<String> = req
@@ -635,5 +643,58 @@ fn tick_renames_and_fills_missing() {
     assert!(
         !s2.is_empty() && f.name_of(&s2) == "no-channel-yet" && s3.is_empty(),
         "s2 {s2:?} s3 {s3:?}"
+    );
+}
+
+/// empty or already-gone channels are deleted on destroy even without an archive (no DM spam),
+/// and transient DELETE errors are retried
+#[test]
+fn destroy_deletes_empty_and_retries_transient_error() {
+    let (f, d, _) = test_discord();
+    let t = new_test_router();
+    let r = t.r.clone();
+    *r.disc_hook.write().unwrap_or_else(|e| e.into_inner()) = Some(d.clone());
+    let dms = capture_dm(&r);
+    let dm_count = || dms.lock().unwrap_or_else(|e| e.into_inner()).len();
+
+    // 1) empty channel with no archive → deleted cleanly, no DM
+    let (ch1, _) = d
+        .ensure_channel("", "sempty1", "Empty check")
+        .unwrap_or_else(|e| panic!("{e:#}"));
+    let s1 = Session {
+        id: "sempty1".into(),
+        label: "Empty check".into(),
+        discord_channel: ch1.id.clone(),
+        ..Default::default()
+    };
+    discord_destroy(&r, &s1);
+    assert!(
+        f.channel(&ch1.id).is_none() && dm_count() == 0,
+        "empty channel should be deleted without DM (dms {})",
+        dm_count()
+    );
+
+    // 2) already-deleted channel with no archive → silent no-op, no DM
+    discord_destroy(&r, &s1);
+    assert_eq!(dm_count(), 0, "already-gone channel should not DM");
+
+    // 3) transient 500 on DELETE is retried and succeeds without DM
+    let (ch2, _) = d
+        .ensure_channel("", "sretry1", "Retry check")
+        .unwrap_or_else(|e| panic!("{e:#}"));
+    f.lock()
+        .fail
+        .insert(format!("DELETE /channels/{}", ch2.id), 2);
+    let s2 = Session {
+        id: "sretry1".into(),
+        label: "Retry check".into(),
+        discord_channel: ch2.id.clone(),
+        ..Default::default()
+    };
+    discord_destroy(&r, &s2);
+    assert!(
+        f.channel(&ch2.id).is_none() && dm_count() == 0,
+        "transient DELETE failure should retry and succeed (dms {})",
+        dm_count()
     );
 }
