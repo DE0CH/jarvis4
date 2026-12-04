@@ -1117,6 +1117,48 @@ impl Router {
             let _f = crate::flows::scopeguard(move || r2.settle_followups(&id2));
             let mut s = s;
             let mut upgrade = upgrade;
+            if s.lost.is_none()
+                && !s.machine_id.is_empty()
+                && !upgrade
+                && let Some(f) = &s.fabric
+                && crate::fabricrunner::fabric_machine_state(&f.conversation, &s.machine_id)
+                    .ok()
+                    .as_deref()
+                    == Some("released")
+            {
+                // A failed fabric session whose sandbox is already gone at hermit (e.g. a frozen
+                // sandbox that vanished before a pause snapshot): recover via kernel_resume_lost
+                // rather than trying to thaw/snapshot a non-existent sandbox.
+                let now = GoTime::now().utc();
+                let detail = crate::fabricrunner::fabric_machine_lost_detail(
+                    &f.conversation,
+                    &s.machine_id,
+                )
+                .unwrap_or_default();
+                let resume_text = r.lost_resume(&id);
+                if let Some(x) = r.st.do_(|d| {
+                    let x = d.sessions.get_mut(&id)?;
+                    if x.machine_id == s.machine_id && x.lost.is_none() {
+                        x.lost = Some(crate::lostmachine::LostMachine {
+                            machine: x.machine_id.clone(),
+                            at: now,
+                            seen: now,
+                            fly_state: "released".into(),
+                            fly: detail.clone(),
+                            resume: resume_text.clone(),
+                        });
+                    }
+                    if let Some(tm) = x.time_machine.as_mut()
+                        && tm.back.is_none()
+                    {
+                        tm.why = "its frozen sandbox vanished".into();
+                        tm.back = Some(now);
+                    }
+                    Some(x.clone())
+                }) {
+                    s = x;
+                }
+            }
             if let Some(lost) = &s.lost
                 && s.machine_id == lost.machine
                 && !upgrade

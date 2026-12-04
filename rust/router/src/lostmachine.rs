@@ -198,6 +198,11 @@ impl Router {
     /// what Resume will do for a lost machine, in plain words
     pub fn lost_resume(&self, sid: &str) -> String {
         const GONE: &str = "The machine isn't started again (its keys were in its memory only). ";
+        if self.is_fabric_session(sid) {
+            return format!(
+                "{GONE}Resume starts a new fabric sandbox with the session's files (/workspace and home stay on the fabric)."
+            );
+        }
         let (older, _, older_at) = self.latest_snapshot(sid);
         if older.is_empty() {
             return format!(
@@ -313,13 +318,25 @@ impl Router {
         };
         let now = GoTime::now().utc();
         let refused = self.st.do_(|d| {
-            let Some(x) = d.sessions.get_mut(id) else { return String::new() };
+            let Some(x) = d.sessions.get_mut(id) else {
+                return String::new();
+            };
             x.machine_id.clear();
             x.paused_at = Some(now);
             x.status.clear();
             x.lost = None;
-            if snap.is_empty() && x.booted == *m {
-                x.no_snapshot = format!("machine {m} stopped outside Jarvis and there is no signed snapshot of the session");
+            if let Some(tm) = x.time_machine.as_mut()
+                && tm.back.is_none()
+            {
+                tm.why = "its frozen sandbox vanished".into();
+                tm.back = Some(now);
+            }
+            // Fabric sessions keep /workspace and home on persistent JuiceFS across sandboxes,
+            // so a vanished sandbox with no prior pause snapshot does not start empty.
+            if snap.is_empty() && x.booted == *m && x.fabric.is_none() {
+                x.no_snapshot = format!(
+                    "machine {m} stopped outside Jarvis and there is no signed snapshot of the session"
+                );
                 return x.no_snapshot.clone();
             }
             String::new()

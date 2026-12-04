@@ -381,6 +381,17 @@ pub fn thaw_sandbox_progress(
     }
 }
 
+/// True when a thaw error means the fabric hermit no longer has any live sandbox for the
+/// conversation (e.g. HTTP 404 `no_sandbox` or state `gone`), so retrying thaw cannot succeed
+/// and the session should recover by starting a new sandbox from its persistent fabric files.
+pub fn thaw_error_is_gone(e: &anyhow::Error) -> bool {
+    let msg = format!("{e:#}");
+    msg.contains("HTTP 404")
+        || msg.contains("no_sandbox")
+        || msg.contains("sandbox is gone at the fabric")
+        || msg.contains("sandbox is none at the fabric")
+}
+
 impl Router {
     /// the session goes into the time machine for `d` (the machine's own ask)
     pub fn freeze(&self, sid: &str, d: Duration) -> Result<TimeMachine> {
@@ -510,9 +521,24 @@ impl Router {
         let sid = sid.to_string();
         let why = why.to_string();
         std::thread::spawn(move || {
-            let _done = crate::flows::scopeguard(move || unlock.call());
+            let mut done = Some(crate::flows::scopeguard(move || unlock.call()));
             if let Err(e) = r.thaw(&sid, &why) {
                 crate::logf!("[time-machine] {sid}: the thaw failed: {e}");
+                if thaw_error_is_gone(&e) {
+                    r.mark_frozen_lost(&sid);
+                    // Release the "thawing" lock before starting recovery from the session's
+                    // persistent fabric files so Resume works in one tap on kernel lines.
+                    drop(done.take());
+                    let is_kernel = r.st.read(|p| {
+                        p.sessions
+                            .get(&sid)
+                            .is_some_and(|s| s.kernel.is_some())
+                    });
+                    if is_kernel && let Err(re) = r.resume(&sid, false) {
+                        crate::logf!("[time-machine] {sid}: recovery resume failed: {re:#}");
+                    }
+                    return;
+                }
                 r.st.do_(|p| {
                     if let Some(s) = p.sessions.get_mut(&sid)
                         && s.state == "frozen"
@@ -604,6 +630,73 @@ impl Router {
         crate::logf!("[time-machine] {sid} back ({why})");
     }
 
+    /// Mark a frozen fabric session whose sandbox vanished from the fabric as lost: closes its
+    /// time-machine record (so `frozen_conversation` returns `None` and Pause/Resume never try to
+    /// thaw the gone sandbox) and populates `Session.lost` so `kernel_resume` kills the vanished
+    /// machine and starts a new sandbox on the session's persistent fabric files.
+    pub fn mark_frozen_lost(&self, sid: &str) {
+        let (machine, conv) = self.st.read(|p| {
+            p.sessions
+                .get(sid)
+                .map(|s| {
+                    (
+                        s.machine_id.clone(),
+                        s.fabric
+                            .as_ref()
+                            .map(|f| f.conversation.clone())
+                            .unwrap_or_default(),
+                    )
+                })
+                .unwrap_or_default()
+        });
+        let detail = if !machine.is_empty() && !conv.is_empty() {
+            crate::fabricrunner::fabric_machine_lost_detail(&conv, &machine)
+        } else {
+            None
+        };
+        let resume = self.lost_resume(sid);
+        let now = GoTime::now().utc();
+        let err = match &detail {
+            Some(d) => format!(
+                "its frozen sandbox is gone from the fabric ({d}); Resume starts it from its files"
+            ),
+            None => {
+                "its frozen sandbox is gone from the fabric (Resume starts it from its files)"
+                    .into()
+            }
+        };
+        self.st.do_(|p| {
+            let Some(s) = p.sessions.get_mut(sid) else {
+                return;
+            };
+            if s.state != "frozen" {
+                return;
+            }
+            s.state = "failed".into();
+            s.waiting.clear();
+            s.status.clear();
+            s.error = err.clone();
+            s.failed_at = Some(now);
+            if !s.machine_id.is_empty() && s.lost.is_none() {
+                s.lost = Some(crate::lostmachine::LostMachine {
+                    machine: s.machine_id.clone(),
+                    at: now,
+                    seen: now,
+                    fly_state: "released".into(),
+                    fly: detail.clone().unwrap_or_default(),
+                    resume: resume.clone(),
+                });
+            }
+            if let Some(tm) = s.time_machine.as_mut()
+                && tm.back.is_none()
+            {
+                tm.why = "its frozen sandbox vanished".into();
+                tm.back = Some(now);
+            }
+        });
+        crate::logf!("[time-machine] {sid}: its frozen sandbox is gone at the fabric");
+    }
+
     /// one pass of frozen_loop: each frozen session hermit runs again is back, one hermit no longer has is failed,
     /// any session whose `until` timer has passed is thawed as a safety net, and any session waiting on a GitHub CI
     /// condition thaws as soon as CI completes or fails fast.
@@ -631,18 +724,7 @@ impl Router {
             match frozen_verdict(&st) {
                 (true, _) => self.back(&id, "the time"),
                 (_, true) => {
-                    self.st.do_(|p| {
-                        if let Some(s) = p.sessions.get_mut(&id)
-                            && s.state == "frozen"
-                        {
-                            s.state = "failed".into();
-                            s.waiting.clear();
-                            s.error = "its frozen sandbox is gone from the fabric (Resume starts it from its files)"
-                                .into();
-                            s.failed_at = Some(GoTime::now());
-                        }
-                    });
-                    crate::logf!("[time-machine] {id}: its frozen sandbox is gone at the fabric");
+                    self.mark_frozen_lost(&id);
                 }
                 _ => {
                     if st == "starting" {
@@ -659,6 +741,9 @@ impl Router {
                     {
                         if let Err(e) = self.thaw(&id, "the time") {
                             crate::logf!("[time-machine] {id}: overdue until thaw failed: {e:#}");
+                            if thaw_error_is_gone(&e) {
+                                self.mark_frozen_lost(&id);
+                            }
                         }
                         continue;
                     }
@@ -680,6 +765,9 @@ impl Router {
                             && let Err(e) = self.thaw(&id, &why)
                         {
                             crate::logf!("[time-machine] {id}: GitHub CI thaw failed: {e:#}");
+                            if thaw_error_is_gone(&e) {
+                                self.mark_frozen_lost(&id);
+                            }
                         }
                     }
                 }

@@ -516,3 +516,133 @@ fn frozen_tick_thaws_when_until_is_overdue_and_resets_idle_clock() {
     );
     assert_eq!(live.idle_status_at, 0);
 }
+
+#[test]
+fn vanished_frozen_sandbox_marks_lost_and_clears_frozen_conversation() {
+    use crate::timemachine::thaw_error_is_gone;
+
+    assert!(thaw_error_is_gone(&anyhow::anyhow!(
+        r#"the fabric would not thaw it: HTTP 404 {{"code":"no_sandbox","message":"no live sandbox for this conversation"}}"#
+    )));
+    assert!(thaw_error_is_gone(&anyhow::anyhow!(
+        "the session's sandbox is gone at the fabric: it could not come back"
+    )));
+    assert!(!thaw_error_is_gone(&anyhow::anyhow!(
+        "the fabric would not thaw it: HTTP 503 busy"
+    )));
+
+    let _s = serial();
+    let _f = FakeHermit::install("");
+    let r = new_test_router();
+    fabric_session(&r, "sVan", "x11");
+    r.st.do_(|d| {
+        if let Some(s) = d.sessions.get_mut("sVan") {
+            s.state = "frozen".into();
+            s.time_machine = Some(TimeMachine {
+                since: GoTime::now(),
+                ..Default::default()
+            });
+        }
+    });
+    assert!(r.frozen_conversation("sVan").is_some());
+    r.frozen_tick();
+    let s =
+        r.st.read(|d| d.sessions.get("sVan").cloned().unwrap_or_default());
+    assert_eq!(s.state, "failed");
+    assert!(s.error.contains("frozen sandbox is gone"), "{s:?}");
+    assert!(
+        s.lost
+            .as_ref()
+            .is_some_and(|l| l.machine == "x11" && l.fly_state == "released"),
+        "expected Session.lost to be populated: {s:?}"
+    );
+    assert!(
+        r.frozen_conversation("sVan").is_none(),
+        "frozen_conversation must be None once vanished so Resume/Pause never tries to thaw it"
+    );
+    assert!(
+        r.lost_resume("sVan").contains("fabric sandbox"),
+        "fabric lost_resume should explain files stay on the fabric"
+    );
+}
+
+#[test]
+fn vanished_frozen_fabric_kernel_session_resumes_without_prior_snapshot() {
+    use super::kernelline::{kernel_session, lost_rig};
+
+    let _s = serial();
+    let _f = FakeHermit::install("");
+    let (kr, sid, m1) = lost_rig();
+    // Simulate a frozen fabric session whose first machine never paused (no signed snapshot)
+    // and then vanished at the fabric while frozen.
+    kr.st.do_(|d| {
+        if let Some(s) = d.sessions.get_mut(&sid) {
+            s.state = "frozen".into();
+            s.runner = "fabric".into();
+            s.fabric = Some(FabricLine {
+                conversation: format!("c-{sid}"),
+                machine: m1.id.clone(),
+                ..Default::default()
+            });
+            s.time_machine = Some(TimeMachine {
+                since: GoTime::now(),
+                ..Default::default()
+            });
+        }
+    });
+    kr.frozen_tick();
+    let s = kernel_session(&kr, &sid);
+    assert!(
+        s.state == "failed" && s.lost.is_some() && kr.frozen_conversation(&sid).is_none(),
+        "{s:?}"
+    );
+    let op = kr.lc_begin(&sid, "resume");
+    let refused = kr.kernel_resume_lost(&s, &op);
+    assert!(
+        !refused,
+        "fabric session with persistent files must not be refused for lacking a pause snapshot"
+    );
+    let after = kernel_session(&kr, &sid);
+    assert!(
+        after.machine_id.is_empty() && after.lost.is_none() && after.no_snapshot.is_empty(),
+        "{after:?}"
+    );
+}
+
+#[test]
+fn thaw_async_404_marks_frozen_session_lost_instead_of_wedging() {
+    fn always_404(_m: &str, _p: &str, _b: Option<&Value>) -> anyhow::Result<(u16, Vec<u8>)> {
+        Ok((
+            404,
+            br#"{"code":"no_sandbox","message":"no live sandbox for this conversation"}"#.to_vec(),
+        ))
+    }
+
+    let _s = serial();
+    let _f = FakeHermit::install("frozen");
+    *FABRIC_HERMIT_CALL
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = always_404;
+
+    let r = new_test_router();
+    fabric_session(&r, "s404", "x12");
+    r.st.do_(|d| {
+        if let Some(s) = d.sessions.get_mut("s404") {
+            s.state = "frozen".into();
+            s.time_machine = Some(TimeMachine {
+                since: GoTime::now(),
+                ..Default::default()
+            });
+        }
+    });
+    r.thaw_async("s404", "Resume")
+        .unwrap_or_else(|e| panic!("{e:#}"));
+    wait_for("marked lost after 404 thaw", || {
+        r.st.read(|d| {
+            d.sessions
+                .get("s404")
+                .is_some_and(|s| s.state == "failed" && s.lost.is_some())
+        })
+    });
+    assert!(r.frozen_conversation("s404").is_none());
+}
