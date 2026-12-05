@@ -50,6 +50,11 @@ pub const MODEL_CATALOG: &[ModelChoice] = &[
     ),
     m("aviary/z-ai/glm-5.3", "GLM 5.3 — $1.40 / $4.40", "aviary"),
     m(
+        "aviary/z-ai/glm-5.3-flash",
+        "GLM 5.3 Flash — $0.15 / $0.50",
+        "aviary",
+    ),
+    m(
         "antigravity/gemini-4-neon-high",
         "Gemini 4 Neon · High — Google AI Ultra",
         "antigravity",
