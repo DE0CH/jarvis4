@@ -12,7 +12,7 @@ spec:
   interval: 1m
   url: https://github.com/DE0CH/aviary
   ref:
-    tag: "deploy-9f9d2410d3f3"  # written by aviary's deploy run
+    tag: "deploy-c008030873b7"  # written by aviary's deploy run
   # the chat's folder only (the repository holds much more)
   ignore: |
     /*
@@ -33,7 +33,7 @@ spec:
   serviceAccountName: flux-services
   # written by aviary's deploy run (each image's tag: the last commit that changed its part)
   images:
-    - { name: pigeon, newName: ghcr.io/de0ch/pigeon, newTag: "9f9d2410d3f3" }
-    - { name: magpie, newName: ghcr.io/de0ch/magpie, newTag: "9f9d2410d3f3" }
+    - { name: pigeon, newName: ghcr.io/de0ch/pigeon, newTag: "c008030873b7" }
+    - { name: magpie, newName: ghcr.io/de0ch/magpie, newTag: "c008030873b7" }
     - { name: pigeon-app, newName: ghcr.io/de0ch/pigeon-app, newTag: "b0f9e7efe23c" }
     - { name: hermit-jarvis, newName: ghcr.io/de0ch/hermit-jarvis, newTag: "395f12053ade" }
