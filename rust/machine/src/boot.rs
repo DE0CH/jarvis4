@@ -13,7 +13,9 @@ use crate::{deliver, gojson, logf, machine_id, paths, util};
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
+use std::fs;
 use std::io::Write;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -494,8 +496,56 @@ pub fn git_clone_args<'a>(url: &'a str, dst: &'a str) -> [&'a str; 10] {
     ]
 }
 
-/// The repos the cert names into ~/workspace. A repo whose deploy key is in the session's stores goes over SSH with
-/// that key (git's rewrites are written already); any other is cloned anonymously over HTTPS (public repos only).
+/// Seed `dst` from an image-baked copy at `<seed_root>/<name>` (when `<seed_root>/<name>/.git` exists), pointing
+/// `origin` at `url` and fast-forwarding from `origin` (pulling only commits since the image was baked). Returns `true`
+/// when seeded; cleans up any partial copy and returns `false` on copy failure so `clone_repos` falls back to `git clone`.
+pub fn seed_repo_from_image(seed_root: &Path, name: &str, url: &str, dst: &Path) -> bool {
+    let baked = seed_root.join(name);
+    if !baked.join(".git").is_dir() {
+        return false;
+    }
+    if let Some(parent) = dst.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let baked_s = baked.to_string_lossy().into_owned();
+    let d = dst.to_string_lossy().into_owned();
+    let cp_ok = session_command("cp", &["-a", &baked_s, &d])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !cp_ok {
+        let _ = fs::remove_dir_all(dst);
+        logf!("seed {name} from {} failed; falling back to git clone", baked.display());
+        return false;
+    }
+    let _ = session_command("git", &["-C", &d, "remote", "set-url", "origin", url]).output();
+    let mut fetch = session_command("git", &["-C", &d, "fetch", "-q", "origin"]);
+    fetch.env("GIT_TERMINAL_PROMPT", "0");
+    match fetch.output() {
+        Ok(o) if o.status.success() => {
+            let branch = session_command("git", &["-C", &d, "symbolic-ref", "--short", "HEAD"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|b| !b.is_empty())
+                .unwrap_or_else(|| "main".to_string());
+            let target = format!("origin/{branch}");
+            let _ = session_command("git", &["-C", &d, "merge", "-q", "--ff-only", &target]).output();
+            logf!("seeded {name} from baked image and fast-forwarded {target}");
+        }
+        Ok(o) => {
+            let mut t = String::from_utf8_lossy(&o.stdout).into_owned();
+            t.push_str(&String::from_utf8_lossy(&o.stderr));
+            logf!("seeded {name} from baked image (delta fetch skipped: {})", t.trim());
+        }
+        Err(e) => logf!("seeded {name} from baked image (delta fetch skipped: {e})"),
+    }
+    true
+}
+
+/// The repos the cert names into ~/workspace. A repo baked in the session image at `/opt/<name>` is copied locally and
+/// fast-forwarded instead of cloning from scratch; otherwise a repo whose deploy key is in the session's stores goes
+/// over SSH with that key (git's rewrites are written already), and any other is cloned anonymously over HTTPS.
 pub fn clone_repos(repos: &[String]) {
     let home = paths::home();
     let mut todo = Vec::new();
@@ -515,6 +565,9 @@ pub fn clone_repos(repos: &[String]) {
     std::thread::scope(|s| {
         for (url, name, dst) in &todo {
             s.spawn(move || {
+                if seed_repo_from_image(Path::new("/opt"), name, url, dst) {
+                    return;
+                }
                 let d = dst.to_string_lossy().into_owned();
                 let args = git_clone_args(url, &d);
                 let mut cmd = session_command("git", &args);

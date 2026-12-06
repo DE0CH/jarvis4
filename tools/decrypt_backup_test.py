@@ -474,6 +474,91 @@ class T(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("keys/core/GITHUB_TOKEN.json: doesn't open with this recovery kit", err)
 
+    def test_kernel_machine_grant_backup(self):
+        root = ec.generate_private_key(ec.SECP256R1())
+        other_root = ec.generate_private_key(ec.SECP256R1())
+        mover = ec.generate_private_key(ec.SECP256R1())
+        machine = ec.generate_private_key(ec.SECP256R1())
+        roster_payload = json.dumps({
+            "kind": "kernel-roster", "copy": "green",
+            "members": [{"role": "mover", "signingKey": D.public_b64(mover.public_key()), "agreementKey": D.public_b64(mover.public_key())}],
+        })
+        roster_doc = {"payload": roster_payload, "sig": sign(root, roster_payload.encode())}
+        grant_payload = json.dumps({
+            "kind": "grant", "machine": "fabric-abc123",
+            "keys": {"signingKey": D.public_b64(machine.public_key()), "encryptionKey": D.public_b64(machine.public_key())},
+        })
+        grant_env = {"by": "mover", "grant": {"payload": grant_payload, "sig": sign(mover, grant_payload.encode())}}
+        b = seed()
+        t = self.base_at(b, "default")
+        o = key_backup("default", "KERNEL_KEY", "k-val", t + 10)
+        o["core"] = {"role": "secrets", "signingKey": D.public_b64(mover.public_key()), "agreementKey": D.public_b64(mover.public_key())}
+        o["writer"] = {
+            "by": "machine",
+            "sig": sign(machine, D.writer_text("default", "KERNEL_KEY", o["e"], o["dataSha256"], o["backupSha256"])),
+            "cert": None,
+            "grant": grant_env,
+            "roster": roster_doc,
+        }
+        path = self.file(export(add_keys(b, o)))
+        rk_file = os.path.join(os.path.dirname(path), "root.pub")
+        bad_rk_file = os.path.join(os.path.dirname(path), "bad-root.pub")
+        with open(rk_file, "w") as f:
+            f.write(D.public_b64(root.public_key()) + "\n")
+        with open(bad_rk_file, "w") as f:
+            f.write(D.public_b64(other_root.public_key()) + "\n")
+        # Without --root-pub: refused
+        code, _, err = self.run_tool(path, "--kit-file", self.kitfile(), "--stdout")
+        self.assertEqual(code, 1)
+        self.assertIn("--root-pub", err)
+        # With wrong --root-pub: refused
+        code, _, err = self.run_tool(path, "--kit-file", self.kitfile(), "--root-pub", bad_rk_file, "--stdout")
+        self.assertEqual(code, 1)
+        self.assertIn("kernel roster isn't signed by", err)
+        # With right --root-pub: verified and opened
+        code, out, err = self.run_tool(path, "--kit-file", self.kitfile(), "--root-pub", rk_file, "--stdout")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["stores"]["default"]["values"]["KERNEL_KEY"], "k-val")
+
+    def test_kernel_replay_delete_and_legacy_kernel_machine(self):
+        b = seed()
+        t = self.base_at(b, "default")
+        # 1. replay delete signed by KernelContinuity-derived secrets key
+        raw = MASTER.private_numbers().private_value.to_bytes(32, "big")
+        sd = D.HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"jarvis2/kernel-secrets-seed").derive(raw)
+        sec_priv = None
+        for i in range(16):
+            info = f"jarvis2/kernel-secrets/signing/{i}" if i else "jarvis2/kernel-secrets/signing"
+            d_int = int.from_bytes(D.HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=info.encode()).derive(sd), "big")
+            try:
+                sec_priv = ec.derive_private_key(d_int, ec.SECP256R1())
+                break
+            except ValueError:
+                continue
+        rc_payload = json.dumps({"kind": "key-written", "store": "default", "key": "GITHUB_TOKEN", "deleted": True})
+        replay_del = {
+            "kind": "key-backup", "store": "default", "key": "GITHUB_TOKEN", "deleted": True,
+            "sealed": None, "backupSha256": "", "e": "", "dataSha256": "",
+            "writer": {"by": "replay", "receipt": {"payload": rc_payload, "sig": sign(sec_priv, rc_payload.encode())}},
+            "core": {"role": "secrets"},
+            "at": D.datetime.datetime.fromtimestamp(t + 20, D.datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+        }
+        code, out, err = self.run_tool(self.file(export(add_keys(b, replay_del))), "--kit-file", self.kitfile(), "--stdout")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("GITHUB_TOKEN", json.loads(out)["stores"]["default"]["values"])
+
+        # 2. legacy kernel-era machine write without grant/roster: rejected by default, accepted with flag
+        legacy = key_backup("default", "LEGACY_K", "leg-val", t + 30)
+        legacy["core"] = {"role": "secrets", "signingKey": D.public_b64(sec_priv.public_key()), "agreementKey": D.public_b64(sec_priv.public_key())}
+        legacy["writer"] = {"by": "machine", "sig": "AAAA", "cert": None}
+        lpath = self.file(export(add_keys(b, legacy)), "legacy.json")
+        code, _, err = self.run_tool(lpath, "--kit-file", self.kitfile(), "--stdout")
+        self.assertEqual(code, 1)
+        self.assertIn("--allow-legacy-kernel-machine", err)
+        code, out, err = self.run_tool(lpath, "--kit-file", self.kitfile(), "--allow-legacy-kernel-machine", "--stdout")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["stores"]["default"]["values"]["LEGACY_K"], "leg-val")
+
 
 def make_vector():
     """python3 tools/decrypt_backup_test.py make-vector: (re)writes tools/testdata/backup-export-v1.json"""

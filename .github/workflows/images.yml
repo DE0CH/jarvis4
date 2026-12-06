@@ -401,16 +401,25 @@ jobs:
           cd "$RUNNER_TEMP/aviary" && git checkout -q "$aviary"
           rustup toolchain install > /dev/null && cargo build --locked --release -q -p fabric-aws
           sudo install -m755 target/release/fabric-aws /usr/local/bin/fabric-aws
-      - name: the new fabric image into the hosts' bucket
+      - name: the new fabric image into the hosts' bucket (or cascade to child image repo)
+        id: child
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.FABRIC_AMI_AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.FABRIC_AMI_AWS_SECRET_ACCESS_KEY }}
+          CLAUDE_ENV_DISPATCH_TOKEN: ${{ secrets.CLAUDE_ENV_DISPATCH_TOKEN }}
         run: |
           set -euo pipefail
           F="$(infra/image-digest.sh "ghcr.io/de0ch/jarvis4-session-fabric:sha-${GITHUB_SHA::12}")"
+          if grep -q 'ghcr.io/de0ch/claude-env-fabric:' k8s/cluster/fabric/hermit.json && [ -n "$CLAUDE_ENV_DISPATCH_TOKEN" ]; then
+            GH_TOKEN="$CLAUDE_ENV_DISPATCH_TOKEN" gh workflow run session-image.yml --repo DE0CH/claude-env --ref main -f "base=$F"
+            echo "cascaded=1" >> "$GITHUB_OUTPUT"
+            echo "Dispatched DE0CH/claude-env session-image.yml with base=$F"
+            exit 0
+          fi
           fabric-aws --config k8s/cluster/fabric/hermit.json publish-image "$F"
       - name: pin the fabric image and sign it for the phone
         id: pin
+        if: steps.child.outputs.cascaded != '1'
         env: { CI_IMAGE_KEY: "${{ secrets.CI_IMAGE_KEY }}" }
         run: |
           set -e

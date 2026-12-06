@@ -270,11 +270,101 @@ def check_restore_writer(d, store, key, w, box_keys):
     return "the restore's receipt doesn't put this key back"
 
 
-def check_key_writer(d, store, key, setup_keys, box_keys):
+def kernel_secrets_signing_pub(master):
+    """KernelContinuity (ios/Jarvis4/Security/KernelSetup.swift): derive the kernel secrets' P-256 signing public key
+    from the recovery kit's master private key."""
+    raw = master.private_numbers().private_value.to_bytes(32, "big")
+    seed = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"jarvis2/kernel-secrets-seed").derive(raw)
+    for i in range(16):
+        info = f"jarvis2/kernel-secrets/signing/{i}" if i else "jarvis2/kernel-secrets/signing"
+        d = int.from_bytes(HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=info.encode()).derive(seed), "big")
+        try:
+            return ec.derive_private_key(d, ec.SECP256R1()).public_key()
+        except ValueError:
+            continue
+    raise Bad("no kernel secrets signing key from this recovery kit")
+
+
+def check_replay_writer(d, store, key, w, master):
+    """writer 'replay': a kernel restore removed this key (rust/router/src/storeversions.rs); checked against the
+    kernel secrets signing key derived from the recovery kit."""
+    if not d.get("deleted"):
+        return "a replay backup that isn't a delete"
+    rc = w.get("receipt")
+    if not isinstance(rc, dict) or not isinstance(rc.get("payload"), str) or not isinstance(rc.get("sig"), str):
+        return "a replay removal without the kernel secrets' receipt"
+    secrets_pub = kernel_secrets_signing_pub(master)
+    if not valid(secrets_pub, rc["payload"].encode(), rc["sig"]):
+        return "the replay removal isn't signed by the kernel secrets this recovery kit derives"
+    try:
+        r = json.loads(rc["payload"])
+    except ValueError:
+        return "the replay removal's receipt isn't readable"
+    if r.get("kind") != "key-written" or not r.get("deleted") or r.get("store") != store or r.get("key") != key:
+        return "the replay removal's receipt names another key"
+    return None
+
+
+def check_kernel_machine_writer(w, text, root_keys):
+    """kernel-line machine write: keys/root.pub → writer.roster → mover/merger → writer.grant → machine key → text."""
+    if not root_keys:
+        return "is written by a kernel session: pass --root-pub keys/root.pub to check it"
+    roster_doc = w.get("roster")
+    env = w.get("grant")
+    if not isinstance(roster_doc, dict) or not isinstance(roster_doc.get("payload"), str) or not isinstance(roster_doc.get("sig"), str):
+        return "a kernel session's write without its root-signed roster"
+    bad = [label for label, pub in root_keys if not valid(pub, roster_doc["payload"].encode(), roster_doc["sig"])]
+    if bad:
+        return "its kernel roster isn't signed by " + " / ".join(bad)
+    try:
+        roster = json.loads(roster_doc["payload"])
+    except ValueError:
+        return "its kernel roster isn't readable"
+    if roster.get("kind") != "kernel-roster":
+        return "its kernel roster isn't a kernel-roster document"
+    if not isinstance(env, dict) or env.get("by") not in ("mover", "merger"):
+        return "its machine grant names an unknown signer role"
+    gdoc = env.get("grant")
+    if not isinstance(gdoc, dict) or not isinstance(gdoc.get("payload"), str) or not isinstance(gdoc.get("sig"), str):
+        return "its machine grant is malformed"
+    signers = [
+        m.get("signingKey")
+        for m in (roster.get("members") or []) + (roster.get("retired") or [])
+        if isinstance(m, dict) and m.get("role") == env["by"] and isinstance(m.get("signingKey"), str)
+    ]
+    matched = False
+    for sk in signers:
+        try:
+            pub = load_pub(sk, "a roster member's signing key")
+        except Usage:
+            continue
+        if valid(pub, gdoc["payload"].encode(), gdoc["sig"]):
+            matched = True
+            break
+    if not matched:
+        return "its machine grant isn't signed by the kernel roster"
+    try:
+        gp = json.loads(gdoc["payload"])
+        machine = gp.get("machine")
+        mkey = load_pub(gp["keys"]["signingKey"], "the machine's signing key")
+    except (ValueError, KeyError, TypeError, Usage):
+        return "its machine grant names no signing key"
+    if gp.get("kind") != "grant" or not isinstance(machine, str) or not machine or machine.startswith("source-") or machine == "sink":
+        return "its machine grant isn't a machine grant"
+    if not valid(mkey, text, w["sig"]):
+        return "isn't signed by the key in the machine's grant"
+    return None
+
+
+def check_key_writer(d, store, key, setup_keys, box_keys, root_keys=(), master=None, allow_legacy_kernel_machine=False):
     """None when the writer's signature checks, else why not"""
     w = d.get("writer")
     if isinstance(w, dict) and w.get("by") == "restore":
         return check_restore_writer(d, store, key, w, box_keys)
+    if isinstance(w, dict) and w.get("by") == "replay":
+        if master is None:
+            return "a replay removal needs the recovery kit"
+        return check_replay_writer(d, store, key, w, master)
     if not isinstance(w, dict) or not isinstance(w.get("sig"), str):
         return "names no writer"
     text = writer_text(store, key, d.get("e") or "", d.get("dataSha256") or "", d.get("backupSha256") or "")
@@ -285,6 +375,14 @@ def check_key_writer(d, store, key, setup_keys, box_keys):
         return ("isn't signed by " + " / ".join(bad)) if bad else None
     if w.get("by") != "machine":
         return "names an unknown writer"
+    if w.get("grant") is not None:
+        return check_kernel_machine_writer(w, text, root_keys)
+    core = d.get("core")
+    if isinstance(core, dict) and core.get("role") == "secrets" and not core.get("boxSig") and w.get("cert") is None:
+        if allow_legacy_kernel_machine:
+            return None
+        return ("is a legacy kernel-era session write without its grant/roster (written before router included them); "
+                "pass --allow-legacy-kernel-machine to open it with the recovery kit")
     if not box_keys:
         return "is written by a session: pass --box-pub keys/box.pub to check it"
     core_pub, why = core_of(d, box_keys)
@@ -307,7 +405,7 @@ def check_key_writer(d, store, key, setup_keys, box_keys):
     return None
 
 
-def open_key(key_obj, d, setup_keys, box_keys, master):
+def open_key(key_obj, d, setup_keys, box_keys, master, root_keys=(), allow_legacy_kernel_machine=False):
     """one keys/<store>/<key>.json → (store, key, at, value or None for a delete, explanation); raises Bad(why)"""
     store, key = key_obj
     if d.get("kind") != "key-backup" or d.get("store") != store or d.get("key") != key:
@@ -330,7 +428,10 @@ def open_key(key_obj, d, setup_keys, box_keys, master):
             raise Bad("carries no sealed value")
         if hashlib.sha256((sealed["e"] + "\n" + sealed["data"]).encode()).hexdigest() != d.get("backupSha256"):
             raise Bad("backupSha256 isn't its sealed value's")
-    why = check_key_writer(d, store, key, setup_keys, box_keys)
+    why = check_key_writer(
+        d, store, key, setup_keys, box_keys,
+        root_keys=root_keys, master=master, allow_legacy_kernel_machine=allow_legacy_kernel_machine,
+    )
     if why:
         raise Bad(why)
     value = None
@@ -344,7 +445,7 @@ def open_key(key_obj, d, setup_keys, box_keys, master):
     return store, key, at, value, expl if isinstance(expl, str) else ""
 
 
-def check_and_open(objs, setup_keys, master, box_keys=()):
+def check_and_open(objs, setup_keys, master, box_keys=(), root_keys=(), allow_legacy_kernel_machine=False):
     """the same checks as the app's Recover (ios/Jarvis4/Security/CoreSetup.swift readBackups), per object, then the
     merge: each store's whole-store backup, then its key backups written after it.
     → (stores {name: {sensitive, at, values, explanations}}, problems [(key, why)])"""
@@ -425,7 +526,10 @@ def check_and_open(objs, setup_keys, master, box_keys=()):
     opened = []
     for key, kp, d in keyobjs:
         try:
-            opened.append(open_key(kp, d, setup_keys, box_keys, master))
+            opened.append(open_key(
+                kp, d, setup_keys, box_keys, master,
+                root_keys=root_keys, allow_legacy_kernel_machine=allow_legacy_kernel_machine,
+            ))
         except Bad as e:
             problems.append((key, str(e)))
     for store, k, at, value, expl in sorted(opened, key=lambda x: x[2]):
@@ -471,8 +575,12 @@ def main(argv=None):
     p.add_argument("file", help="the app's jarvis2-backup-<date>.json (or a raw /api/backups answer, or one stores/<name>.json)")
     p.add_argument("--kit-file", metavar="KIT", help="a file holding the recovery kit; - = stdin (default: asked for, no echo)")
     p.add_argument("--setup-pub", metavar="PATH", help="keys/setup.pub from a clone of DE0CH/jarvis2: must be the file's setup key too")
-    p.add_argument("--box-pub", metavar="PATH", help="keys/box.pub from a clone of DE0CH/jarvis2: checks keys written by sessions "
+    p.add_argument("--box-pub", metavar="PATH", help="keys/box.pub from a clone of DE0CH/jarvis4: checks keys written by core-era sessions "
                    "(their core's identity); must be the file's box key too, when it names one")
+    p.add_argument("--root-pub", metavar="PATH", help="keys/root.pub from a clone of DE0CH/jarvis4: checks keys written by kernel sessions "
+                   "(their root-signed roster and machine grant)")
+    p.add_argument("--allow-legacy-kernel-machine", action="store_true",
+                   help="allow historical kernel-era session key backups written before grants/rosters were embedded (still checks backupSha256 and AES-GCM decryption)")
     p.add_argument("--out", metavar="PATH", help="where the plaintext goes (default ./jarvis2-stores-<date>.json; a path ending in / = one file per store)")
     p.add_argument("--stdout", action="store_true", help="print the plaintext stores (JSON) to stdout instead of writing a file")
     p.add_argument("--force", action="store_true", help="replace an existing output file")
@@ -503,6 +611,17 @@ def main(argv=None):
             if box_keys and public_bytes(bk) != public_bytes(box_keys[0][1]):
                 raise Bad(f"the file's box key isn't {a.box_pub}: the file names another key")
             box_keys.append((a.box_pub, bk))
+        root_keys = []
+        if meta.get("rootKey"):
+            root_keys.append(("the file's root key", load_pub(meta["rootKey"], "the file's rootKey")))
+        if a.root_pub:
+            try:
+                rk = load_pub(read_text(a.root_pub), a.root_pub)
+            except OSError as e:
+                raise Usage(f"can't read {a.root_pub}: {e}")
+            if root_keys and public_bytes(rk) != public_bytes(root_keys[0][1]):
+                raise Bad(f"the file's root key isn't {a.root_pub}: the file names another key")
+            root_keys.append((a.root_pub, rk))
         if not setup_keys and not all(session_written(o) for o in objs):
             raise Usage("this file names no setup key: pass --setup-pub keys/setup.pub")
         if a.kit_file and a.kit_file != "-":
@@ -516,12 +635,16 @@ def main(argv=None):
             kit = getpass.getpass("Recovery kit (jarvis2-kit:2:…, not echoed): ")
         master, kit_kind = parse_kit(kit)
         del kit
-        stores, problems = check_and_open(objs, setup_keys, master, box_keys)
+        stores, problems = check_and_open(
+            objs, setup_keys, master, box_keys,
+            root_keys=root_keys, allow_legacy_kernel_machine=a.allow_legacy_kernel_machine,
+        )
         log = lambda *x: print(*x, file=sys.stderr)
         log(f"{len(objs)} objects from {meta.get('bucket') or 'an unknown bucket'}"
             + (f", fetched {meta['fetchedAt']}" if meta.get("fetchedAt") else "") + f"; master key from the {kit_kind}")
         log("setup key checked: " + (", ".join(label for label, _ in setup_keys) or "none given")
-            + "; box key: " + (", ".join(label for label, _ in box_keys) or "none given"))
+            + "; box key: " + (", ".join(label for label, _ in box_keys) or "none given")
+            + "; root key: " + (", ".join(label for label, _ in root_keys) or "none given"))
         for key, why in problems:
             log(f"BAD  {key}: {why}")
         if problems and not a.skip_bad:
@@ -561,7 +684,7 @@ def session_written(o):
     if key_path(o["key"]) is None:
         return False
     try:
-        return json.loads(o["body"])["writer"]["by"] in ("machine", "restore")
+        return json.loads(o["body"])["writer"]["by"] in ("machine", "restore", "replay")
     except Exception:
         return False
 

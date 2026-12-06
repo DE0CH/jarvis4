@@ -66,11 +66,27 @@ enum CoreSetup {
   struct BackupObject: Decodable { let key: String; let body: String }
   struct Signed: Decodable { let doc: String; let sig: String }
   struct BackupDoc: Decodable { let kind: String; let name: String; let sensitive: Bool; let sealed: [String: String]; var at: Double? = nil }
+  /// a kernel machine's grant + roster (rust/doc/src/gv.rs Signed, rust/sig Roster) for offline key-backup verification
+  struct KernelGrantEnvelope: Decodable {
+    let grant: SignedDoc
+    let by: String
+  }
+  struct KernelGrantDoc: Decodable {
+    struct K: Decodable { let signingKey: String }
+    let kind: String; let machine: String; let keys: K
+  }
+  struct KernelRosterDoc: Decodable {
+    struct M: Decodable { let role: String; let signingKey: String }
+    let kind: String; let members: [M]; var retired: [M]? = nil
+  }
   /// keys/<store>/<key>.json (rust/router/src/storedocs.rs)
   struct KeyBackup: Decodable {
-    /// setup: sig; machine: sig + cert; restore: the core's signed receipt (a phone-approved restore, core/history.go);
+    /// setup: sig; machine: sig + cert (core) OR sig + grant + roster (kernel); restore: the core's signed receipt;
     /// replay: the kernel secrets' signed receipt of a key a restore removed (rust/router/src/storeversions.rs)
-    struct Writer: Decodable { let by: String; var sig: String? = nil; var cert: SignedDoc? = nil; var receipt: SignedDoc? = nil }
+    struct Writer: Decodable {
+      let by: String; var sig: String? = nil; var cert: SignedDoc? = nil; var receipt: SignedDoc? = nil
+      var grant: KernelGrantEnvelope? = nil; var roster: SignedDoc? = nil
+    }
     let kind: String; let store: String; let key: String; let deleted: Bool
     var sealed: [String: String]? = nil
     let backupSha256: String; let e: String; let dataSha256: String
@@ -107,7 +123,7 @@ enum CoreSetup {
   /// every store in the backups, checked (setup key; a session-written key: its machine's cert from a core the box key
   /// vouched for; a key a kernel restore removed: the receipt of `secretsKey`, the kernel secrets the kit derives) and
   /// decrypted (master key): each store's whole-store backup, then its later key backups
-  static func readBackups(_ objects: [BackupObject], master: MasterKey, setupKey: String, boxKey: String? = nil, secretsKey: String? = nil) throws -> [RecoveredStore] {
+  static func readBackups(_ objects: [BackupObject], master: MasterKey, setupKey: String, boxKey: String? = nil, secretsKey: String? = nil, rootKey: String? = nil) throws -> [RecoveredStore] {
     var marked = Set<String>()
     for o in objects {
       guard let n = name(of: o.key, prefix: "sensitive/") else { continue }
@@ -132,7 +148,7 @@ enum CoreSetup {
     var seen = Set<String>()
     for o in objects where o.key.hasPrefix("keys/") {
       guard seen.insert(o.key).inserted else { throw TrustError.backup("\(o.key) comes twice.") }
-      let (b, value) = try openKeyBackup(o, master: master, setupKey: setupKey, boxKey: boxKey, secretsKey: secretsKey)
+      let (b, value) = try openKeyBackup(o, master: master, setupKey: setupKey, boxKey: boxKey, secretsKey: secretsKey, rootKey: rootKey)
       guard let at = Checks.isoDate(b.at) else { throw TrustError.backup("\(o.key) has no time it was written.") }
       keyed.append((b.store, b.key, value, at))
     }
@@ -160,7 +176,7 @@ enum CoreSetup {
 
   /// one key backup: it names its own store and key, its hash is of its sealed value, its writer signed it (the setup
   /// key, or a machine certified by a core the box key vouched for). Problems as one plain sentence.
-  static func checkKeyBackup(_ o: BackupObject, setupKey: String, boxKey: String?, secretsKey: String? = nil) throws -> KeyBackup {
+  static func checkKeyBackup(_ o: BackupObject, setupKey: String, boxKey: String?, secretsKey: String? = nil, rootKey: String? = nil) throws -> KeyBackup {
     guard let (store, key) = keyName(o.key) else { throw TrustError.backup("\(o.key) isn't a key backup.") }
     guard let b = try? JSONDecoder().decode(KeyBackup.self, from: Data(o.body.utf8)), b.kind == "key-backup" else { throw TrustError.backup("\(o.key) isn't a key backup.") }
     guard b.store == store, b.key == key else { throw TrustError.backup("\(o.key) names another key.") }
@@ -203,11 +219,29 @@ enum CoreSetup {
         throw TrustError.backup("\(o.key)'s removal isn't one the kernel's secrets signed.")
       }
     case "machine":
-      guard let cert = b.writer.cert else { throw TrustError.backup("\(o.key)'s session writer can't be checked.") }
-      let k = try vouchedCore("session writer")
-      guard let c = try? CoreCrypto.decode(cert, by: k.signingKey, as: CertMachine.self, what: "the writer's cert"),
-            c.kind == "succession-cert", let m = c.machine else { throw TrustError.backup("\(o.key)'s machine cert isn't that core's.") }
-      guard CoreCrypto.valid(text, sig: sig, by: m.signingKey) else { throw TrustError.backup("\(o.key) isn't signed by the machine its cert names.") }
+      if let env = b.writer.grant {
+        // kernel-line session write: root key → roster → mover/merger → grant → machine key → writer_text
+        guard let rootKey, let rosterDoc = b.writer.roster,
+              env.by == "mover" || env.by == "merger",
+              let roster = try? CoreCrypto.decode(rosterDoc, by: rootKey, as: KernelRosterDoc.self, what: "the kernel roster"),
+              roster.kind == "kernel-roster" else {
+          throw TrustError.backup("\(o.key)'s kernel session writer can't be checked.")
+        }
+        let signers = (roster.members + (roster.retired ?? [])).filter { $0.role == env.by }.map(\.signingKey)
+        guard let gd = signers.compactMap({ try? CoreCrypto.decode(env.grant, by: $0, as: KernelGrantDoc.self, what: "the machine grant") }).first,
+              gd.kind == "grant", !gd.machine.isEmpty, !gd.machine.hasPrefix("source-"), gd.machine != "sink" else {
+          throw TrustError.backup("\(o.key)'s machine grant isn't signed by the kernel roster.")
+        }
+        guard CoreCrypto.valid(text, sig: sig, by: gd.keys.signingKey) else {
+          throw TrustError.backup("\(o.key) isn't signed by the machine its grant names.")
+        }
+      } else {
+        guard let cert = b.writer.cert else { throw TrustError.backup("\(o.key)'s session writer can't be checked.") }
+        let k = try vouchedCore("session writer")
+        guard let c = try? CoreCrypto.decode(cert, by: k.signingKey, as: CertMachine.self, what: "the writer's cert"),
+              c.kind == "succession-cert", let m = c.machine else { throw TrustError.backup("\(o.key)'s machine cert isn't that core's.") }
+        guard CoreCrypto.valid(text, sig: sig, by: m.signingKey) else { throw TrustError.backup("\(o.key) isn't signed by the machine its cert names.") }
+      }
     default:
       throw TrustError.backup("\(o.key) was written by \(b.writer.by).")
     }
@@ -215,8 +249,8 @@ enum CoreSetup {
   }
 
   /// a key backup checked and opened: its value (nil for a delete)
-  static func openKeyBackup(_ o: BackupObject, master: MasterKey, setupKey: String, boxKey: String?, secretsKey: String? = nil) throws -> (KeyBackup, String?) {
-    let b = try checkKeyBackup(o, setupKey: setupKey, boxKey: boxKey, secretsKey: secretsKey)
+  static func openKeyBackup(_ o: BackupObject, master: MasterKey, setupKey: String, boxKey: String?, secretsKey: String? = nil, rootKey: String? = nil) throws -> (KeyBackup, String?) {
+    let b = try checkKeyBackup(o, setupKey: setupKey, boxKey: boxKey, secretsKey: secretsKey, rootKey: rootKey)
     guard !b.deleted, let sealed = b.sealed else { return (b, nil) }
     let plain: Data
     do { plain = try CoreCrypto.open(sealed, with: master.agreement, info: CoreCrypto.backupInfo, aad: CoreCrypto.keyAAD(store: b.store, key: b.key)) }
@@ -298,12 +332,12 @@ extension CoreSetup {
   static let exportFormat = "jarvis2-backup-export", exportVersion = 1
 
   /// the same per-object checks as readBackups, minus opening: signed, the setup key's, the doc names its own key
-  static func checkSignatures(_ objects: [BackupObject], setupKey: String, boxKey: String? = nil, secretsKey: String? = nil) -> [BackupCheck] {
+  static func checkSignatures(_ objects: [BackupObject], setupKey: String, boxKey: String? = nil, secretsKey: String? = nil, rootKey: String? = nil) -> [BackupCheck] {
     var seen = Set<String>()
     return objects.map { o in
       if o.key.hasPrefix("keys/") {
         guard seen.insert(o.key).inserted else { return BackupCheck(key: o.key, problem: "Comes twice") }
-        do { _ = try checkKeyBackup(o, setupKey: setupKey, boxKey: boxKey, secretsKey: secretsKey); return BackupCheck(key: o.key, problem: nil) }
+        do { _ = try checkKeyBackup(o, setupKey: setupKey, boxKey: boxKey, secretsKey: secretsKey, rootKey: rootKey); return BackupCheck(key: o.key, problem: nil) }
         catch { return BackupCheck(key: o.key, problem: (error as? LocalizedError)?.errorDescription ?? "Not a key backup") }
       }
       guard let s = try? JSONDecoder().decode(Signed.self, from: Data(o.body.utf8)) else { return BackupCheck(key: o.key, problem: "Not a signed document") }

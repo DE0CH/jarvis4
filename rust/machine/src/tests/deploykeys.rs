@@ -324,3 +324,66 @@ fn git_clone_args_enables_parallel_checkout_and_skips_templates() {
     assert_eq!(args[args.len() - 2], "https://github.com/DE0CH/x.git");
     assert_eq!(args[args.len() - 1], "/home/claude/workspace/x");
 }
+
+#[test]
+fn seed_repo_from_image_copies_and_fast_forwards() {
+    let tmp = std::env::temp_dir().join(format!(
+        "jarvis-boot-seed-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let remote = tmp.join("remote.git");
+    let work = tmp.join("work");
+    let seed_root = tmp.join("opt");
+    let baked = seed_root.join("demo");
+    let dst = tmp.join("workspace").join("demo");
+    std::fs::create_dir_all(&seed_root).unwrap();
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let o = std::process::Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {:?}: {}",
+            args,
+            String::from_utf8_lossy(&o.stderr)
+        );
+    };
+    run_git(&tmp, &["init", "--bare", "-q", "-b", "main", "remote.git"]);
+    run_git(&tmp, &["clone", "-q", remote.to_str().unwrap(), "work"]);
+    std::fs::write(work.join("a.txt"), "v1\n").unwrap();
+    run_git(&work, &["add", "a.txt"]);
+    run_git(&work, &["commit", "-q", "-m", "v1"]);
+    run_git(&work, &["push", "-q", "origin", "main"]);
+    // Bake image copy at v1
+    run_git(&tmp, &["clone", "-q", remote.to_str().unwrap(), baked.to_str().unwrap()]);
+    // Advance remote to v2 after the image was baked
+    std::fs::write(work.join("b.txt"), "v2\n").unwrap();
+    run_git(&work, &["add", "b.txt"]);
+    run_git(&work, &["commit", "-q", "-m", "v2"]);
+    run_git(&work, &["push", "-q", "origin", "main"]);
+
+    // Missing baked dir returns false
+    assert!(!crate::boot::seed_repo_from_image(
+        &seed_root,
+        "missing",
+        remote.to_str().unwrap(),
+        &dst
+    ));
+    // Present baked dir copies locally and fast-forwards to v2
+    assert!(crate::boot::seed_repo_from_image(
+        &seed_root,
+        "demo",
+        remote.to_str().unwrap(),
+        &dst
+    ));
+    assert_eq!(std::fs::read_to_string(dst.join("a.txt")).unwrap(), "v1\n");
+    assert_eq!(std::fs::read_to_string(dst.join("b.txt")).unwrap(), "v2\n");
+    let _ = std::fs::remove_dir_all(&tmp);
+}

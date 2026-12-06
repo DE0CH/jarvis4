@@ -71,6 +71,7 @@ struct BackupView: View {
     defer { busy = false }
     do {
       let setupKey = try await KeySource.key("setup.pub"), boxKey = try await KeySource.key("box.pub")
+      let rootKey = try? await KeySource.optionalKey("root.pub")
       let (bucket, objects) = try await RouterClient.shared.backupDump()
       guard !objects.isEmpty else { throw RouterError(message: "The bucket has no backups.") }
       let at = Date.now
@@ -86,7 +87,7 @@ struct BackupView: View {
                   stores: objects.count { CoreSetup.name(of: $0.key, prefix: "stores/") != nil },
                   keys: objects.count { CoreSetup.keyName($0.key) != nil },
                   markers: objects.count { CoreSetup.name(of: $0.key, prefix: "sensitive/") != nil },
-                  checks: CoreSetup.checkSignatures(objects, setupKey: setupKey, boxKey: boxKey, secretsKey: KernelTrust.pinned?.signingKey))
+                  checks: CoreSetup.checkSignatures(objects, setupKey: setupKey, boxKey: boxKey, secretsKey: KernelTrust.pinned?.signingKey, rootKey: rootKey))
     } catch {
       copy = nil
       self.error = "Could not download the backup: " + errText(error)

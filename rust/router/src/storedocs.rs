@@ -521,9 +521,16 @@ impl Router {
         };
         // the backup first: a key never reaches the core without one (Deyao: "has backup, so can't overwrite")
         let b = self.backup_bucket().ok_or_else(|| anyhow!("the router has no backup credential (BACKUP_READ_ACCESS_KEY): no key is written without its backup. The setup session installs it with infra/backup-read-key.py install (RUNBOOK, the router's secrets)"))?;
+        let mut w_obj = json!({"by": writer, "sig": i.sig, "cert": core.get("cert").cloned().unwrap_or(Value::Null)});
+        if let Some(g) = core.get("grant") {
+            w_obj["grant"] = g.clone();
+            if let Some(roster) = self.current_roster() {
+                w_obj["roster"] = json!(roster);
+            }
+        }
         let obj = json!({"kind": "key-backup", "store": store, "key": key, "deleted": i.delete, "sealed": sealed,
             "backupSha256": i.backup_sha256, "e": i.wrapped.as_ref().map(|w| w.e.clone()).unwrap_or_default(), "dataSha256": data_sha(&i.data),
-            "writer": {"by": writer, "sig": i.sig, "cert": core.get("cert").cloned().unwrap_or(Value::Null)},
+            "writer": w_obj,
             "core": serde_json::from_slice::<Value>(&ident).unwrap_or(Value::Null), "explanation": expl, "at": GoTime::now().utc().rfc3339()});
         let raw = jarvis_go::marshal(&obj);
         b.put(&format!("keys/{store}/{key}.json"), raw.as_bytes())

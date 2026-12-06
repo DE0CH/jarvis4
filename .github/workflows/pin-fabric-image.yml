@@ -1,0 +1,78 @@
+name: pin-fabric-image
+# Pins a pre-published fabric session image (e.g. private child image ghcr.io/de0ch/claude-env-fabric built on top of
+# public ghcr.io/de0ch/jarvis4-session-fabric) once its unpacked tarball is in the private S3 image bucket:
+#   1. Verifies the image reference format and that s3://<bucket>/images/<digest>.tar.zst already exists.
+#   2. Signs `jarvis2-session-image <image>` with CI_IMAGE_KEY (release env, main only) for the phone.
+#   3. Pins FABRIC_SESSION_IMAGE / FABRIC_SESSION_IMAGE_SIG (router.yaml), appends session-image-sigs.txt, and updates
+#      k8s/cluster/fabric/hermit.json sandbox.image.
+#   4. Dispatches fabric-ami.yml so AWS hosts bake the updated image (from S3, with no GHCR login needed).
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "Full pinned ref: ghcr.io/de0ch/(jarvis4-session-fabric|claude-env-fabric):sha-<12>@sha256:<64hex>"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: pin-fabric-image
+  cancel-in-progress: false
+
+jobs:
+  pin:
+    if: github.ref == 'refs/heads/main'
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, ssh-key: "${{ secrets.PIN_DEPLOY_KEY }}" }
+      - name: verify image ref and S3 tarball presence
+        env:
+          IMAGE: ${{ inputs.image }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.FABRIC_AMI_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.FABRIC_AMI_AWS_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE" =~ ^ghcr\.io/de0ch/(jarvis4-session-fabric|claude-env-fabric):sha-[0-9a-f]{12}@sha256:([0-9a-f]{64})$ ]] \
+            || { echo "::error::invalid fabric image ref: $IMAGE"; exit 1; }
+          DIGEST="${BASH_REMATCH[2]}"
+          BUCKET="$(jq -r '.fabric.aws.imageBucket' k8s/cluster/fabric/hermit.json)"
+          REGION="$(jq -r '.fabric.aws.region' k8s/cluster/fabric/hermit.json)"
+          aws --region "$REGION" s3api head-object --bucket "$BUCKET" --key "images/${DIGEST}.tar.zst" > /dev/null \
+            || { echo "::error::s3://${BUCKET}/images/${DIGEST}.tar.zst not found: publish to S3 before pinning"; exit 1; }
+          echo "Verified s3://${BUCKET}/images/${DIGEST}.tar.zst"
+      - name: pin fabric image and sign it for the phone
+        id: pin
+        env:
+          IMAGE: ${{ inputs.image }}
+          CI_IMAGE_KEY: ${{ secrets.CI_IMAGE_KEY }}
+        run: |
+          set -euo pipefail
+          git fetch -q origin main && git reset -q --hard origin/main
+          RF=k8s/cluster/router/router.yaml
+          HF=k8s/cluster/fabric/hermit.json
+          sed -i -E "s#(name: FABRIC_SESSION_IMAGE, value: \")[^\"]*#\1${IMAGE}#" "$RF"
+          grep -q "name: FABRIC_SESSION_IMAGE, value: \"${IMAGE}\"" "$RF" || { echo "$RF has no FABRIC_SESSION_IMAGE line"; exit 1; }
+          tmp="$(mktemp)"; jq --arg img "$IMAGE" '.sandbox.image = $img' "$HF" > "$tmp" && mv "$tmp" "$HF"
+          k="$(mktemp)"; printf '%s\n' "$CI_IMAGE_KEY" > "$k"
+          SIG="$(printf '%s' "jarvis2-session-image ${IMAGE}" | openssl dgst -sha256 -sign "$k" | base64 -w0)"; rm -f "$k"
+          sed -i -E "s#(name: FABRIC_SESSION_IMAGE_SIG, value: \")[^\"]*#\1${SIG}#" "$RF"
+          grep -q "FABRIC_SESSION_IMAGE_SIG, value: \"${SIG}\"" "$RF" || { echo "$RF has no FABRIC_SESSION_IMAGE_SIG line"; exit 1; }
+          f=k8s/cluster/router/session-image-sigs.txt
+          grep -q "^${IMAGE} " "$f" || echo "${IMAGE} ${SIG}" >> "$f"
+          git diff --quiet && exit 0
+          git config user.name "jarvis4-ci"; git config user.email "ci@jarvis4.invalid"
+          TAG="${IMAGE##*:}"; TAG="${TAG%%@*}"
+          NAME="${IMAGE##*/}"; NAME="${NAME%%:*}"
+          git commit -qam "images: pin ${NAME} ${TAG} [skip ci]"
+          for i in 1 2 3 4 5; do git push -q origin HEAD:main && echo "pinned=1" >> "$GITHUB_OUTPUT" && exit 0; git pull -q --rebase origin main; done
+          exit 1
+      - name: reconcile fabric host AMI
+        if: steps.pin.outputs.pinned == '1'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh workflow run fabric-ami.yml --repo "$GITHUB_REPOSITORY" --ref main
