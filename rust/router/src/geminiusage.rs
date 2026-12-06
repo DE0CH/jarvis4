@@ -4,6 +4,13 @@
 //! over machine-signed `POST /m/api/gemini/login`. The router keeps it sealed in Postgres (`gemini-login.json`),
 //! refreshes the Google OAuth access token when near expiry, and queries Cloud Code's quota endpoints on demand for
 //! Jarvis 4 Settings (cached for 2 minutes, with stale fallback on transient errors).
+//!
+//! The same Settings card shows the **Gemini API credit balance** (the Google AI Pro/Ultra monthly API credits and any
+//! other promotional credits on the billing account). Google exposes no public API for those: the Cloud console's
+//! credits page answers a private GraphQL query (`ListCreditsDetail`) authenticated by the signed-in account's
+//! `SAPISID` cookie. A session that has signed in to AI Studio/Cloud pushes that cookie set once over
+//! machine-signed `POST /m/api/gemini/web-login` (sealed in Postgres as `gemini-web.json`), and the router replays
+//! the query with a fresh `SAPISIDHASH` (cached for 5 minutes, best-effort: a credit failure never fails the quota).
 
 use crate::http::Registrar;
 use crate::router::Router;
@@ -13,15 +20,23 @@ use jarvis_go::GoTime;
 use jarvis_nethttp::{Req, W, write_json};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha1::{Digest, Sha1};
 use std::collections::BTreeMap;
 use std::sync::{LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const DOC_NAME: &str = "gemini-login.json";
+pub const WEB_DOC_NAME: &str = "gemini-web.json";
 pub const CACHE_TTL: Duration = Duration::from_secs(120);
+pub const CREDITS_CACHE_TTL: Duration = Duration::from_secs(300);
 pub const REFRESH_MARGIN_MS: i64 = 5 * 60 * 1000;
 
 const AGY_USER_AGENT: &str = "antigravity/1.5.20 linux/amd64";
+
+/// The Cloud console's persisted `ListCreditsDetail` query. The console sends the operation signature instead of the
+/// document text; re-capture it from the billing credits page if Google rotates it.
+const CREDITS_QUERY_SIGNATURE: &str = "2/PydlIw7s18h/dddSmzGlmxPZVxi71ZcnKjkR278Ovtw=";
+const CREDITS_ORIGIN: &str = "https://console.cloud.google.com";
 
 #[derive(Debug, Clone)]
 pub struct GeminiUrls {
@@ -29,6 +44,8 @@ pub struct GeminiUrls {
     pub load_code_assist: String,
     pub retrieve_quota: String,
     pub retrieve_summary: String,
+    /// Cloud console private `ListCreditsDetail` endpoint (tests point it at a local mock).
+    pub credits: String,
 }
 
 pub static GEMINI_URLS: LazyLock<RwLock<GeminiUrls>> = LazyLock::new(|| {
@@ -39,6 +56,7 @@ pub static GEMINI_URLS: LazyLock<RwLock<GeminiUrls>> = LazyLock::new(|| {
             .into(),
         retrieve_summary: "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"
             .into(),
+        credits: "https://cloudconsole-pa.clients6.google.com/v3/entityServices/BillingpricefactorsEntityService/schemas/BILLINGPRICEFACTORS_GRAPHQL:batchGraphql?key=AIzaSyCI-zsRP85UVOi0DjtiCwWBwQ1djDy741g".into(),
     })
 });
 
@@ -97,6 +115,77 @@ pub struct QuotaWindow {
     pub resets_at: Option<String>,
 }
 
+/// One promotional credit grant on the billing account (Cloud console "Credits" row).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditGrant {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub display_name: String,
+    pub remaining: f64,
+    pub original: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub currency: String,
+    pub percent_remaining: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub start: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub end: String,
+    /// `available`, `future`, `expired` or `used` (the console's own status column).
+    pub state: String,
+}
+
+/// The Gemini API credit balance shown beside the quota windows. Best-effort: `connected` is false until a session
+/// has pushed the account's Google web session, and `error` reports why a refresh failed while `grants` stays at the
+/// last good reading.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditsSummary {
+    pub connected: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub email: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub billing_account: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub currency: String,
+    /// Remaining value of credits still spendable today (the headline number).
+    pub usable: f64,
+    /// Remaining value of every grant returned, spendable or not.
+    pub remaining: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grants: Vec<CreditGrant>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub fetched_at: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error: String,
+}
+
+/// The Google web session a signed-in session pushes so the router can read credits (no OAuth API exists for them).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GeminiWebLogin {
+    pub email: String,
+    /// The `SAPISID` cookie on `.google.com` (the credits query is signed from it).
+    pub sapisid: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub apisid: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sid: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hsid: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub ssid: String,
+    /// Google account index in the browser profile (`x-goog-authuser`, normally `0`).
+    pub auth_user: String,
+    /// `billingAccounts/<id>`: the Cloud billing account whose credits are shown.
+    pub billing_account: String,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: GoTime,
+    pub source: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageResponse {
@@ -112,6 +201,8 @@ pub struct UsageResponse {
     pub stale: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credits: Option<CreditsSummary>,
 }
 
 #[derive(Debug, Default)]
@@ -123,6 +214,10 @@ struct Inner {
 #[derive(Debug, Default)]
 pub struct GeminiUsage {
     mu: Mutex<Inner>,
+    /// The pushed Google web session (the DB copy is the durable one; this keeps it alive on a test router).
+    web: Mutex<Option<GeminiWebLogin>>,
+    /// Last good credit reading and when it was fetched (separate TTL from quota).
+    credits: Mutex<Option<(Instant, CreditsSummary)>>,
 }
 
 fn parse_rfc3339_ms(s: &str) -> i64 {
@@ -347,6 +442,215 @@ fn save_sealed(st: &State, doc: &GeminiLogin) -> Result<()> {
     st.write_sealed(DOC_NAME, body.as_bytes())
 }
 
+fn load_web_sealed(st: &State) -> Option<GeminiWebLogin> {
+    st.db()?;
+    match st.read_sealed(WEB_DOC_NAME) {
+        Ok(Some(b)) => jarvis_go::unmarshal::<GeminiWebLogin>(&b).ok(),
+        Ok(None) => None,
+        Err(e) => {
+            crate::logf!("[gemini-usage] read_sealed {WEB_DOC_NAME}: {e:#}");
+            None
+        }
+    }
+}
+
+fn save_web_sealed(st: &State, doc: &GeminiWebLogin) -> Result<()> {
+    if st.db().is_none() {
+        return Ok(());
+    }
+    let body = jarvis_go::fmt::marshal_indent1(doc);
+    st.write_sealed(WEB_DOC_NAME, body.as_bytes())
+}
+
+/// A Google amount (`{units, nanos}`) as a float, or `null` as zero.
+fn money(v: Option<&Value>) -> f64 {
+    let Some(v) = v else { return 0.0 };
+    if let Some(n) = v.as_f64() {
+        return n;
+    }
+    let units: f64 = v
+        .get("units")
+        .and_then(|u| {
+            u.as_str()
+                .and_then(|s| s.parse().ok())
+                .or_else(|| u.as_f64())
+        })
+        .unwrap_or(0.0);
+    let nanos: f64 = v.get("nanos").and_then(Value::as_f64).unwrap_or(0.0);
+    units + nanos / 1e9
+}
+
+fn money_currency(v: Option<&Value>) -> String {
+    v.and_then(|v| v.get("currencyCode"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+/// The console's credits-table status column: spending first, then the grant's window.
+fn credit_state(remaining: f64, start: &str, end: &str, now_ms: i64) -> &'static str {
+    if remaining <= 0.0 {
+        return "used";
+    }
+    if !start.is_empty() && parse_rfc3339_ms(start) > now_ms {
+        return "future";
+    }
+    if !end.is_empty() && parse_rfc3339_ms(end) < now_ms {
+        return "expired";
+    }
+    "available"
+}
+
+fn to_credit(raw: &Value, now_ms: i64) -> Option<CreditGrant> {
+    let name = raw.get("name").and_then(Value::as_str).unwrap_or("");
+    if name.is_empty() {
+        return None;
+    }
+    let remaining_amt = raw.get("remainingAmount");
+    let original = money(raw.get("value"));
+    let remaining = money(remaining_amt);
+    let start = raw
+        .get("startTime")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let end = raw
+        .get("endTime")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let currency = {
+        let c = money_currency(remaining_amt);
+        if c.is_empty() {
+            money_currency(raw.get("value"))
+        } else {
+            c
+        }
+    };
+    let display_name = raw
+        .get("displayName")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(name)
+        .to_string();
+    Some(CreditGrant {
+        id: name.rsplit('/').next().unwrap_or(name).to_string(),
+        display_name,
+        remaining,
+        original,
+        currency,
+        percent_remaining: if original > 0.0 {
+            ((remaining / original) * 100.0).round() as i64
+        } else {
+            0
+        },
+        state: credit_state(remaining, &start, &end, now_ms).to_string(),
+        start,
+        end,
+    })
+}
+
+/// Parses a `ListCreditsDetail` batch response (`[{results:[{data:{creditsQuery:{listCredits:{data:[…]}}}}]}]`).
+pub fn parse_credits(v: &Value, now_ms: i64) -> Vec<CreditGrant> {
+    let rows = v
+        .get(0)
+        .and_then(|e| e.get("results"))
+        .and_then(|r| r.get(0))
+        .and_then(|e| e.get("data"))
+        .and_then(|d| d.get("creditsQuery"))
+        .and_then(|c| c.get("listCredits"))
+        .and_then(|l| l.get("data"))
+        .and_then(Value::as_array);
+    let Some(rows) = rows else { return Vec::new() };
+    rows.iter().filter_map(|r| to_credit(r, now_ms)).collect()
+}
+
+fn summarize(grants: Vec<CreditGrant>, web: &GeminiWebLogin) -> CreditsSummary {
+    let mut currency = String::new();
+    let mut usable = 0.0;
+    let mut remaining = 0.0;
+    for g in &grants {
+        if g.state == "available" {
+            usable += g.remaining;
+        }
+        remaining += g.remaining;
+        if currency.is_empty() && !g.currency.is_empty() {
+            currency = g.currency.clone();
+        }
+    }
+    CreditsSummary {
+        connected: true,
+        email: web.email.clone(),
+        billing_account: web.billing_account.clone(),
+        currency,
+        usable: (usable * 100.0).round() / 100.0,
+        remaining: (remaining * 100.0).round() / 100.0,
+        grants,
+        fetched_at: GoTime::now().rfc3339(),
+        stale: false,
+        error: String::new(),
+    }
+}
+
+fn hex_bytes(b: impl AsRef<[u8]>) -> String {
+    b.as_ref().iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// `SAPISIDHASH <ts>_<sha1(ts + " " + SAPISID + " " + origin)>`, the signature the Cloud console's own page sends.
+fn sapisid_hash(sapisid: &str, now_s: i64) -> String {
+    let mut h = Sha1::new();
+    h.update(format!("{now_s} {sapisid} {CREDITS_ORIGIN}").as_bytes());
+    format!("SAPISIDHASH {now_s}_{}", hex_bytes(h.finalize()))
+}
+
+fn fetch_credits(url: &str, web: &GeminiWebLogin) -> Result<Vec<CreditGrant>> {
+    let now_s = now_ms() / 1000;
+    let mut cookie = format!("SAPISID={}", web.sapisid);
+    for (name, value) in [
+        ("APISID", &web.apisid),
+        ("SID", &web.sid),
+        ("HSID", &web.hsid),
+        ("SSID", &web.ssid),
+    ] {
+        if !value.is_empty() {
+            cookie.push_str(&format!("; {name}={value}"));
+        }
+    }
+    let body = json!({
+        "querySignature": CREDITS_QUERY_SIGNATURE,
+        "operationName": "ListCreditsDetail",
+        "variables": {"name": &web.billing_account},
+    });
+    let r = GEMINI_HTTP
+        .post(url)
+        .header("Cookie", cookie)
+        .header("Authorization", sapisid_hash(&web.sapisid, now_s))
+        .header(
+            "x-goog-authuser",
+            if web.auth_user.is_empty() {
+                "0"
+            } else {
+                web.auth_user.as_str()
+            },
+        )
+        .header("Origin", CREDITS_ORIGIN)
+        .header("Referer", format!("{CREDITS_ORIGIN}/billing"))
+        .json(&body)
+        .send()
+        .map_err(|e| anyhow!("credits request: {e}"))?;
+    let status = r.status();
+    let text = r.text().unwrap_or_default();
+    if !status.is_success() {
+        bail!(
+            "credits API answered HTTP {}: {}",
+            status.as_u16(),
+            text.chars().take(200).collect::<String>()
+        );
+    }
+    let v: Value = serde_json::from_str(&text).map_err(|e| anyhow!("credits JSON: {e}"))?;
+    Ok(parse_credits(&v, now_ms()))
+}
+
 fn refresh_token(u: &GeminiUrls, doc: &mut GeminiLogin) -> Result<()> {
     if doc.refresh_token.is_empty() {
         bail!("no refresh token stored");
@@ -470,6 +774,77 @@ fn fetch_live(u: &GeminiUrls, access_token: &str) -> Result<(u16, String, Vec<Qu
 }
 
 impl GeminiUsage {
+    /// Stores the Google web session a signed-in session pushes (cookies + billing account) for the credits query.
+    /// Returns whether it replaced a different set.
+    pub fn accept_web_login(&self, st: &State, incoming: GeminiWebLogin) -> Result<(bool, String)> {
+        if incoming.sapisid.trim().is_empty() {
+            bail!("web login has no SAPISID cookie");
+        }
+        if !incoming.billing_account.starts_with("billingAccounts/") {
+            bail!("web login needs a billingAccount (billingAccounts/<id>)");
+        }
+        let mut next = incoming;
+        next.sapisid = next.sapisid.trim().to_string();
+        next.billing_account = next.billing_account.trim().to_string();
+        next.updated_at = GoTime::now();
+        let cur = load_web_sealed(st);
+        let changed = cur.as_ref() != Some(&next);
+        if changed {
+            save_web_sealed(st, &next)?;
+            *self.credits.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        *self.web.lock().unwrap_or_else(|e| e.into_inner()) = Some(next.clone());
+        Ok((changed, next.email))
+    }
+
+    /// Best-effort credit balance (cached for [`CREDITS_CACHE_TTL`] unless `force`). Never fails: an error is
+    /// reported in the summary while the last good reading (marked stale) is kept.
+    pub fn credits(&self, st: &State, force: bool) -> CreditsSummary {
+        let mut cache = self.credits.lock().unwrap_or_else(|e| e.into_inner());
+        if !force
+            && let Some((at, r)) = cache.as_ref()
+            && at.elapsed() < CREDITS_CACHE_TTL
+        {
+            return r.clone();
+        }
+        let web = self
+            .web
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .or_else(|| load_web_sealed(st));
+        let Some(web) = web else {
+            let stale = cache.as_ref().map(|(_, r)| r.clone());
+            return stale
+                .map(|mut r| {
+                    r.stale = true;
+                    r
+                })
+                .unwrap_or_default();
+        };
+        match fetch_credits(&urls().credits, &web) {
+            Ok(grants) => {
+                let sum = summarize(grants, &web);
+                *cache = Some((Instant::now(), sum.clone()));
+                sum
+            }
+            Err(e) => {
+                let mut sum = cache
+                    .as_ref()
+                    .map(|(_, r)| r.clone())
+                    .unwrap_or(CreditsSummary {
+                        connected: true,
+                        email: web.email.clone(),
+                        billing_account: web.billing_account.clone(),
+                        ..Default::default()
+                    });
+                sum.stale = true;
+                sum.error = crate::util::err_text(&e);
+                sum
+            }
+        }
+    }
+
     /// Stores a pushed Antigravity OAuth token if none is stored yet, its refresh token changed, its expiry is
     /// newer, or OAuth client credentials were supplied. Returns `(updated, email)`.
     pub fn accept_token(
@@ -526,8 +901,15 @@ impl GeminiUsage {
         Ok((true, email))
     }
 
-    /// Returns current Gemini quota usage (cached for [`CACHE_TTL`] unless `force` is true).
+    /// Returns current Gemini quota usage plus the API credit balance.
     pub fn usage(&self, st: &State, force: bool) -> Result<UsageResponse> {
+        let mut resp = self.usage_quota(st, force)?;
+        resp.credits = Some(self.credits(st, force));
+        Ok(resp)
+    }
+
+    /// Quota only (cached for [`CACHE_TTL`] unless `force` is true).
+    fn usage_quota(&self, st: &State, force: bool) -> Result<UsageResponse> {
         let (mut doc, stale_candidate) = {
             let mut g = self.mu.lock().unwrap_or_else(|e| e.into_inner());
             if !force
@@ -559,6 +941,7 @@ impl GeminiUsage {
                 fetched_at: String::new(),
                 stale: false,
                 error: String::new(),
+                credits: None,
             });
         };
 
@@ -609,6 +992,7 @@ impl GeminiUsage {
             fetched_at: GoTime::now().rfc3339(),
             stale: false,
             error: String::new(),
+            credits: None,
         };
         let mut g = self.mu.lock().unwrap_or_else(|e| e.into_inner());
         g.cached = Some((Instant::now(), resp.clone()));
@@ -680,6 +1064,30 @@ fn handle_push(r: &Router, w: &mut W, body: &[u8], source: &str) {
     }
 }
 
+fn handle_web_push(r: &Router, w: &mut W, body: &[u8], source: &str) {
+    let mut web: GeminiWebLogin = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(e) => {
+            write_json(w, 400, &json!({"error": format!("invalid JSON: {e}")}));
+            return;
+        }
+    };
+    web.source = source.to_string();
+    match r.gemini.accept_web_login(&r.st, web) {
+        Ok((updated, email)) => {
+            if updated {
+                crate::logf!("[gemini-usage] stored Gemini web session for {email} from {source}");
+            }
+            write_json(
+                w,
+                200,
+                &json!({"ok": true, "updated": updated, "email": email}),
+            );
+        }
+        Err(e) => write_json(w, 400, &json!({"error": crate::util::err_text(&e)})),
+    }
+}
+
 pub fn register_gemini_usage(reg: &mut Registrar) {
     reg.app("GET /api/gemini/usage", |r, w, req: &mut Req| {
         let force = req.query("refresh") == "1" || req.query("refresh") == "true";
@@ -723,6 +1131,24 @@ pub fn register_gemini_usage(reg: &mut Registrar) {
         }
         handle_push(r, w, body, &format!("session:{sid}"));
     });
+
+    // Machine route: a session that has signed in to AI Studio / Cloud console pushes the Google web session the
+    // credits query is signed from. Registered before sessionapi.rs's `/m/api/` catch-all.
+    reg.m(
+        "POST /m/api/gemini/web-login",
+        |r, w, _req, machine, body| {
+            let sid = match r.machine_session(machine) {
+                Ok(s) => s,
+                Err(e) => {
+                    write_json(w, 403, &json!({"error": format!("{e:#}")}));
+                    return;
+                }
+            };
+            // Any of Deyao's own sessions may push it (unlike the Ultra OAuth token, the cookie set is not the account's
+            // only credential); the last push wins.
+            handle_web_push(r, w, body, &format!("session:{sid}"));
+        },
+    );
 }
 
 #[cfg(test)]
@@ -847,6 +1273,34 @@ mod tests {
                         &json!({"groups": [{"displayName": "Claude and GPT models", "buckets": []}]}),
                     );
                 }
+                "/credits" => {
+                    write_json(
+                        w,
+                        200,
+                        &json!([{
+                            "results": [{
+                                "data": {"creditsQuery": {"listCredits": {"data": [
+                                    {
+                                        "name": "billingAccounts/013A24-3BB7DA-CCD478/credits/ultra-2026-12",
+                                        "displayName": "Google AI Ultra monthly API credit",
+                                        "value": {"units": "40", "nanos": 0, "currencyCode": "GBP"},
+                                        "remainingAmount": {"units": "31", "nanos": 500000000, "currencyCode": "GBP"},
+                                        "startTime": "2026-12-01T00:00:00Z",
+                                        "endTime": "2027-12-01T00:00:00Z"
+                                    },
+                                    {
+                                        "name": "billingAccounts/013A24-3BB7DA-CCD478/credits/trial",
+                                        "displayName": "Trial credit",
+                                        "value": {"units": "100", "nanos": 0, "currencyCode": "GBP"},
+                                        "remainingAmount": {"units": "0", "nanos": 0, "currencyCode": "GBP"},
+                                        "startTime": "2026-01-01T00:00:00Z",
+                                        "endTime": "2026-06-01T00:00:00Z"
+                                    }
+                                ]}}}
+                            }]
+                        }]),
+                    );
+                }
                 other => write_json(w, 404, &json!({"error": other})),
             }
         }));
@@ -859,6 +1313,7 @@ mod tests {
                 load_code_assist: format!("{}/loadCodeAssist", srv.url),
                 retrieve_quota: format!("{}/retrieveUserQuota", srv.url),
                 retrieve_summary: format!("{}/retrieveUserQuotaSummary", srv.url),
+                credits: format!("{}/credits", srv.url),
             };
             prev
         };
@@ -915,6 +1370,29 @@ mod tests {
         let (code, _) = app_do(&r, "GET", "/api/gemini/usage", "", &[]);
         assert_eq!(code, 200);
         assert_eq!(quota_hits.load(Ordering::SeqCst), 1);
+
+        // No web session yet: the credits block is present but not connected
+        let (code, body) = app_do(&r, "GET", "/api/gemini/usage", "", &[]);
+        assert_eq!(code, 200, "{body}");
+        assert_eq!(body["credits"]["connected"], false);
+
+        // A pushed web session makes the credits query answer
+        let web = GeminiWebLogin {
+            email: "deyao@example.com".into(),
+            sapisid: "test-sapisid".into(),
+            auth_user: "0".into(),
+            billing_account: "billingAccounts/013A24-3BB7DA-CCD478".into(),
+            ..Default::default()
+        };
+        r.gemini.accept_web_login(&r.st, web).unwrap();
+        let (code, body) = app_do(&r, "GET", "/api/gemini/usage?refresh=1", "", &[]);
+        assert_eq!(code, 200, "{body}");
+        assert_eq!(body["credits"]["connected"], true);
+        assert_eq!(body["credits"]["currency"], "GBP");
+        assert_eq!(body["credits"]["usable"], 31.5);
+        assert_eq!(body["credits"]["grants"].as_array().map(Vec::len), Some(2));
+        assert_eq!(body["credits"]["grants"][0]["state"], "available");
+        assert_eq!(body["credits"]["grants"][1]["state"], "used");
 
         // Upstream error on ?refresh=1 returns stale last-good reading
         fail_upstream.store(true, Ordering::SeqCst);

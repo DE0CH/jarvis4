@@ -2,7 +2,7 @@
 // keys (Repos.tsx), the spend (Fly + AWS, one pool) against the cap, and whether Jarvis 4 runs, with
 // the way into the shell's Reset or recover page (the app only).
 import { useEffect, useRef, useState } from "react";
-import { fromNow, loadGeminiUsage, usd, type GeminiUsage } from "../lib/api";
+import { fromNow, loadGeminiUsage, money, usd, type GeminiUsage } from "../lib/api";
 import { useStore, pend } from "../lib/store";
 import { PButton } from "../ui/bits";
 import { hasShell, requestSecure } from "../lib/shell";
@@ -60,6 +60,26 @@ function GeminiUsageCard() {
             {!!u.fetchedAt && <Row label="Fetched">{u.stale ? <><P size={2}>{fromNow(u.fetchedAt)}</P><Badge color="amber">last good reading</Badge></> : fromNow(u.fetchedAt)}</Row>}
             {!!u.error && <Row label={u.stale ? "Refresh failed" : "Error"} color="red">{u.error}</Row>}
           </Rows>
+          {!!u.credits?.connected && (
+            <Box mt={3}>
+              <Flex justify="space-between" align="baseline" gap={2}>
+                <Heading size={4}>Gemini API credits</Heading>
+                <P size={2} weight="bold" color={u.credits.usable > 0 ? "green" : "amber"}>{money(u.credits.usable, u.credits.currency)}</P>
+              </Flex>
+              <Rows mt={1} id="gemini-credits-rows">
+                {(u.credits.grants || []).map((g) => (
+                  <Row key={g.id} label={g.displayName || g.id}>
+                    <P size={2}>{money(g.remaining, g.currency || u.credits!.currency)} of {money(g.original, g.currency || u.credits!.currency)}</P>
+                    {g.state !== "available" && <Badge color="gray">{g.state}</Badge>}
+                  </Row>
+                ))}
+                {!!u.credits.billingAccount && <Row label="Billing account">{u.credits.billingAccount.replace("billingAccounts/", "")}</Row>}
+              </Rows>
+              {!!u.credits.stale && <Muted>Last good reading</Muted>}
+              {!!u.credits.error && <P size={2} color="red" mt={1}>{u.credits.error}</P>}
+            </Box>
+          )}
+          {u.credits && !u.credits.connected && <Muted mt={2}>Gemini API credits are not connected yet. Push the Google web session from a session that has signed in to AI Studio.</Muted>}
         </>}
       <Flex mt={3}><PButton pkey={key} variant="soft" color="gray" size={1} onPress={() => load(true)} label="Refresh usage" id="gemini-usage-refresh" /></Flex>
     </Card>

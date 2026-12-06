@@ -94,6 +94,11 @@ private struct NextCoreSection: View {
   }
 }
 
+/// an amount in its own currency, the app's house style for money (`GBP 31.50`)
+private func creditsMoney(_ amount: Double, _ currency: String) -> String {
+  "\(currency) " + String(format: "%.2f", amount)
+}
+
 /// Google AI Ultra / Antigravity Gemini quota (GET api/gemini/usage, rust/router/src/geminiusage.rs)
 private struct GeminiUsageSection: View {
   @State private var u: JSON?
@@ -128,6 +133,27 @@ private struct GeminiUsageSection: View {
               if let r = w["resetsAt"].string?.isoDate {
                 LabeledContent("Resets", value: Fmt.fromNow(r)).font(.footnote).foregroundStyle(.secondary)
               }
+            }
+          }
+          if let c = u["credits"] {
+            if c["connected"].bool == true {
+              let currency = c["currency"].text ?? "USD"
+              LabeledContent("API credits", value: creditsMoney(c["usable"].double ?? 0, currency))
+                .accessibilityIdentifier("gemini-credits-usable")
+              if c["stale"].bool == true { StatusPill(text: "Last good reading", color: .orange) }
+              ForEach(Array((c["grants"].array ?? []).enumerated()), id: \.offset) { _, g in
+                let gc = g["currency"].text ?? currency
+                let state = g["state"].text ?? "available"
+                LabeledContent(g["displayName"].text ?? g["id"].text ?? "Credit",
+                               value: "\(creditsMoney(g["remaining"].double ?? 0, gc)) of \(creditsMoney(g["original"].double ?? 0, gc))")
+                  .font(.footnote)
+                  .foregroundStyle(state == "available" ? .primary : .secondary)
+              }
+              if let e = c["error"].text { ErrorRow(text: e) }
+            } else {
+              Text("API credits are not connected yet. Push the Google web session from a session signed in to AI Studio.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             }
           }
           if let at = u["fetchedAt"].string?.isoDate {

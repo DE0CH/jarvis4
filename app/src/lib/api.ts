@@ -159,9 +159,18 @@ export type Session = {
 export type RepoEntry = { name: string; url: string; repo: string; store: string; sensitive?: boolean; fingerprint?: string; keyAt?: string };
 export type GhRepo = { fullName: string; url: string; htmlUrl: string; description?: string; language?: string; private?: boolean; fork?: boolean; archived?: boolean; pushedAt?: string };
 export type GeminiQuotaWindow = { id: string; label: string; percent: number; usedPercent: number; remainingPercent: number; resetsAt?: string | null };
+// one promotional credit grant on the billing account (Cloud console "Credits" row; rust/router/src/geminiusage.rs)
+export type GeminiCreditGrant = { id: string; displayName?: string; remaining: number; original: number; currency?: string; percentRemaining: number; start?: string; end?: string; state: "available" | "future" | "expired" | "used" | string };
+// the Gemini API credit balance beside the quota windows (Google AI Ultra monthly API credits + any other promo credits)
+export type GeminiCredits = {
+  connected: boolean; email?: string; billingAccount?: string; currency?: string;
+  usable: number; remaining: number; grants?: GeminiCreditGrant[];
+  fetchedAt?: string; stale?: boolean; error?: string;
+};
 export type GeminiUsage = {
   connected: boolean; email?: string; tier?: string;
   windows: GeminiQuotaWindow[]; fetchedAt?: string; stale?: boolean; error?: string;
+  credits?: GeminiCredits;
 };
 export const loadGeminiUsage = (force = false) => api<GeminiUsage>("GET", "api/gemini/usage" + (force ? "?refresh=1" : ""));
 export function fromNow(iso: string | Date) { const d = new Date(iso).getTime() - Date.now(); return d < 0 ? ago(iso) : "in " + ago(new Date(Date.now() - d)).replace(" ago", "").replace("just now", "a moment"); }
@@ -305,6 +314,8 @@ export function ago(iso: string | Date) {
 // display title priority (rust/router/src/discord.rs sessionTitle)
 export const sessionTitle = (m: Session) => m.serverTitle || m.userTitle || m.label || m.aiTitle || m.title || m.name || m.id;
 export const usd = (n: number) => "USD " + (Math.round(n * 100) / 100).toFixed(2);
+/** an amount in its own currency, the way usd() writes USD (GBP 31.50, HKD 120.00) */
+export const money = (n: number, currency?: string) => (currency || "USD") + " " + (Math.round(n * 100) / 100).toFixed(2);
 /** "at 07:52" / "Oct 12 07:52", with how far away it is */
 export function when(at: number | string) {
   const t = typeof at === "number" ? at : Date.parse(at);
