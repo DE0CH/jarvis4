@@ -135,7 +135,8 @@ private struct GeminiUsageSection: View {
               }
             }
           }
-          if let c = u["credits"] {
+          let c = u["credits"]
+          if c.object != nil {
             if c["connected"].bool == true {
               let currency = c["currency"].text ?? "USD"
               LabeledContent("API credits", value: creditsMoney(c["usable"].double ?? 0, currency))
