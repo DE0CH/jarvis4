@@ -167,16 +167,12 @@ pub struct CreditsSummary {
 #[serde(default, rename_all = "camelCase")]
 pub struct GeminiWebLogin {
     pub email: String,
-    /// The `SAPISID` cookie on `.google.com` (the credits query is signed from it).
+    /// The `SAPISID` cookie on `.google.com`: the credits query's `SAPISIDHASH` is signed from it.
     pub sapisid: String,
+    /// Every `.google.com` cookie as a `Cookie` header (`name=value; …`). The full set is required: with only
+    /// SID/HSID/SSID/APISID/SAPISID the query answers 200 with an empty credits list.
     #[serde(skip_serializing_if = "String::is_empty")]
-    pub apisid: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub sid: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub hsid: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub ssid: String,
+    pub cookies: String,
     /// Google account index in the browser profile (`x-goog-authuser`, normally `0`).
     pub auth_user: String,
     /// `billingAccounts/<id>`: the Cloud billing account whose credits are shown.
@@ -605,17 +601,11 @@ fn sapisid_hash(sapisid: &str, now_s: i64) -> String {
 
 fn fetch_credits(url: &str, web: &GeminiWebLogin) -> Result<Vec<CreditGrant>> {
     let now_s = now_ms() / 1000;
-    let mut cookie = format!("SAPISID={}", web.sapisid);
-    for (name, value) in [
-        ("APISID", &web.apisid),
-        ("SID", &web.sid),
-        ("HSID", &web.hsid),
-        ("SSID", &web.ssid),
-    ] {
-        if !value.is_empty() {
-            cookie.push_str(&format!("; {name}={value}"));
-        }
-    }
+    let cookie = if web.cookies.trim().is_empty() {
+        format!("SAPISID={}", web.sapisid)
+    } else {
+        web.cookies.clone()
+    };
     let body = json!({
         "querySignature": CREDITS_QUERY_SIGNATURE,
         "operationName": "ListCreditsDetail",
@@ -779,6 +769,9 @@ impl GeminiUsage {
     pub fn accept_web_login(&self, st: &State, incoming: GeminiWebLogin) -> Result<(bool, String)> {
         if incoming.sapisid.trim().is_empty() {
             bail!("web login has no SAPISID cookie");
+        }
+        if incoming.cookies.trim().is_empty() {
+            bail!("web login needs the full .google.com Cookie header ('cookies')");
         }
         if !incoming.billing_account.starts_with("billingAccounts/") {
             bail!("web login needs a billingAccount (billingAccounts/<id>)");
@@ -1380,6 +1373,7 @@ mod tests {
         let web = GeminiWebLogin {
             email: "deyao@example.com".into(),
             sapisid: "test-sapisid".into(),
+            cookies: "SAPISID=test-sapisid; SID=test-sid".into(),
             auth_user: "0".into(),
             billing_account: "billingAccounts/013A24-3BB7DA-CCD478".into(),
             ..Default::default()
