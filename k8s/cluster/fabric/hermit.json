@@ -67,7 +67,7 @@
     "egressTarget": "10.77.0.4",
     "directEgress": true,
     "freeze": {
-      "bucket": "jarvis4-fabric-freeze--euc1-az2--x-s3"
+      "bucket": "jarvis4-fabric-images-795109470764"
     },
     "gateway": {
       "name": "jarvis4-fabric-gw",
