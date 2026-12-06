@@ -4,7 +4,7 @@
 //! component takes it back as Go made it); and the Rust spawner kills the machine Go's made.
 
 use jarvis_kernel::flip::HANDOFF_INFO;
-use jarvis_kernel::kerneltest::FakeFly;
+use jarvis_kernel::kerneltest::FakeAws;
 use jarvis_kernel::notarizer::{self, Notarizer};
 use jarvis_kernel::secrets::Secrets;
 use jarvis_kernel::serve::Server;
@@ -24,17 +24,6 @@ struct VecKeys {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct VecMachine {
-    #[serde(rename = "ID")]
-    id: String,
-    image: String,
-    state: String,
-    volume: String,
-    source: String,
-}
-
-#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct V {
     root: String,
@@ -43,7 +32,6 @@ struct V {
     keys: BTreeMap<String, VecKeys>,
     next_keys: BTreeMap<String, VecKeys>,
     handoffs: BTreeMap<String, Doc>,
-    machines: Vec<VecMachine>,
     running: String,
 }
 
@@ -104,26 +92,6 @@ fn state(h: &Doc, to: &Opener, role: &str) -> Value {
     serde_json::from_slice(&plain).unwrap_or_else(|e| panic!("{role}: {e}"))
 }
 
-fn fly(v: &V) -> Arc<FakeFly> {
-    let f = Arc::new(FakeFly::default());
-    for m in &v.machines {
-        f.st().machines.insert(
-            m.id.clone(),
-            jarvis_kernel::kerneltest::FakeMachine {
-                id: m.id.clone(),
-                image: m.image.clone(),
-                state: m.state.clone(),
-                source: m.source.clone(),
-                volume: m.volume.clone(),
-                env: BTreeMap::new(),
-                sig: Arc::new(Signer::generate()),
-                enc: Arc::new(Opener::generate()),
-            },
-        );
-    }
-    f
-}
-
 fn spawner_on(v: &V, dir: &std::path::Path) -> HandlerFn {
     let c = component(&v.keys["spawner"]);
     let s = Server::new(component(&v.keys["spawner"]), Arc::new(Trust::new(&v.root)));
@@ -132,20 +100,18 @@ fn spawner_on(v: &V, dir: &std::path::Path) -> HandlerFn {
         c.signer,
         c.agreement,
         s.trust.clone(),
-        fly(v),
-        None,
+        Some(Arc::new(FakeAws::default())),
         Some(BTreeMap::from([(
             "JARVIS2_URL".to_string(),
             "http://router".to_string(),
         )])),
-        None,
     )
     .unwrap_or_else(|e| panic!("{e:#}"));
     spawner::register(&s, Arc::new(sp));
     s.handler()
 }
 
-/// take Go's handoff, hand over to the next roster: the same state
+/// take Go's handoff, hand over to the next roster: the same state (with retired flyToken dropped on spawner)
 fn round_trip(v: &V, role: &str, h: &HandlerFn) {
     ok(h, "/roster", &json!({"roster": v.green}));
     let took = ok(h, "/takeover", &json!({"handoff": v.handoffs[role]}));
@@ -155,20 +121,23 @@ fn round_trip(v: &V, role: &str, h: &HandlerFn) {
         took.payload
     );
     let again = ok(h, "/handoff", &json!({"roster": v.next}));
-    let go = state(&v.handoffs[role], &opener(&v.keys[role]), role);
-    let rust = state(&again, &opener(&v.next_keys[role]), role);
+    let mut go = state(&v.handoffs[role], &opener(&v.keys[role]), role);
+    let mut rust = state(&again, &opener(&v.next_keys[role]), role);
     if role == "secrets" {
         // the line goes on in the Rust secrets: its head moves; everything it holds is Go's
-        let (mut g, mut r) = (go.clone(), rust.clone());
-        for x in [&mut g, &mut r] {
+        for x in [&mut go, &mut rust] {
             if let Some(o) = x.as_object_mut() {
                 o.remove("lineState");
             }
         }
-        assert_eq!(r, g, "{role}: the state handed over again isn't Go's");
-    } else {
-        assert_eq!(rust, go, "{role}: the state handed over again isn't Go's");
+    } else if role == "spawner" {
+        // Fly is retired: spawner accepts a pre-retirement handoff's flyToken and drops it
+        assert!(rust.get("flyToken").is_none());
+        if let Some(o) = go.as_object_mut() {
+            o.remove("flyToken");
+        }
     }
+    assert_eq!(rust, go, "{role}: the state handed over again isn't Go's");
 }
 
 #[test]
@@ -192,22 +161,20 @@ fn a_rust_spawner_takes_a_go_handoff_and_hands_it_on() {
     round_trip(&v, "spawner", &spawner_on(&v, dir.path()));
 }
 
-/// the Rust spawner holds Go's machines: it kills the line's machine into a source
+/// legacy Fly machines from a pre-retirement handoff are rejected with 410 Gone
 #[test]
-fn a_rust_spawner_kills_the_machine_a_go_one_made() {
+fn a_rust_spawner_refuses_legacy_fly_machine_kill() {
     let v = vectors();
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
     let h = spawner_on(&v, dir.path());
     ok(&h, "/roster", &json!({"roster": v.green}));
     ok(&h, "/takeover", &json!({"handoff": v.handoffs["spawner"]}));
-    let kd = ok(&h, "/kill", &json!({"id": v.running}));
-    let p: Value = serde_json::from_str(&kd.payload).unwrap_or_default();
-    let cert: Doc =
-        serde_json::from_value(p["cert"].clone()).unwrap_or_else(|e| panic!("{e}: {}", kd.payload));
-    let c = jarvis_doc::open_cert(&cert, &component(&v.keys["spawner"]).identity.signing_key)
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(c.pred.0, format!("fly-{}", v.running));
-    assert!(c.succ.0.starts_with("source-"), "{c:?}");
+    let (st, d) = call(&h, "/kill", &json!({"id": v.running}));
+    assert_eq!(
+        st, 410,
+        "expected 410 for retired Fly machine: {}",
+        d.payload
+    );
 }
 
 #[test]

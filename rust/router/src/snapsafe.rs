@@ -328,7 +328,7 @@ impl Router {
                 Err(e) => err = e,
             }
         }
-        match crate::archive::fly_machine_gone(machine) {
+        match crate::archive::machine_gone(machine) {
             Ok(true) => {
                 crate::logf!(
                     "session {id}: the kill of {machine} failed ({err:#}) but Fly has no such machine: destroying on"

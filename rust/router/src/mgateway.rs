@@ -16,9 +16,7 @@
 //! requests it carries end (up to M_GATEWAY_GRACE_SECONDS), then the peer goes. A rollout replaces one gateway at a
 //! time (OrderedReady), so the machines always have one. The WireGuard is userspace (wgserve.rs): no privileges.
 
-use crate::wgserve::{
-    ConnHandler, PeerConf, WgServer, parse_cidr, parse_wg_conf, serve_wg, wg_key,
-};
+use crate::wgserve::{ConnHandler, PeerConf, WgServer, serve_wg, wg_key};
 use anyhow::{Result, anyhow};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, combinators::BoxBody};
@@ -30,17 +28,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// the Fly peer's MTU (wgserve.rs) and the AWS machines' (lesson 89: WireGuard through WARP)
-const FLY_MTU: usize = 1420;
+/// the AWS machines' WireGuard MTU (lesson 89: WireGuard through WARP)
 const AWS_MTU: usize = 1200;
 const PORT: u16 = 8081;
 
 type Body = BoxBody<Bytes, hyper::Error>;
 
-/// the peer of this pod: the ordinal of POD_NAME (…-<n>) picks the n-th of configs
+/// the config entry of this pod: the ordinal of POD_NAME (…-<n>) picks the n-th of comma-separated values
 pub fn gateway_config(configs: &str, pod: &str) -> Result<String> {
     if configs.is_empty() {
-        return Err(anyhow!("WG_CONFIGS: the peers' wg.conf files"));
+        return Err(anyhow!("WG_AWS_KEYS: the gateways' WireGuard keys"));
     }
     let list: Vec<&str> = configs.split(',').collect();
     let n = pod
@@ -49,7 +46,7 @@ pub fn gateway_config(configs: &str, pod: &str) -> Result<String> {
         .filter(|n| *n < list.len())
         .ok_or_else(|| {
             anyhow!(
-                "POD_NAME {}: no ordinal within the {} peers of WG_CONFIGS",
+                "POD_NAME {}: no ordinal within the {} gateways of WG_AWS_KEYS",
                 jarvis_go::fmt::go_quote(pod),
                 list.len()
             )
@@ -182,45 +179,6 @@ pub fn parse_to(u: &str) -> Result<(String, u16)> {
     ))
 }
 
-/// the Fly peer of wg.conf at path
-async fn fly_peer(path: &str, handler: ConnHandler) -> Result<WgServer> {
-    let text = std::fs::read_to_string(path).map_err(|e| anyhow!("{path}: {e}"))?;
-    let c = parse_wg_conf(&text, path)?;
-    let addr = parse_cidr(&c.address).map_err(|e| anyhow!("Address: {e:#}"))?;
-    let ep = tokio::net::lookup_host(&c.endpoint)
-        .await
-        .map_err(|e| anyhow!("endpoint {}: {e}", c.endpoint))?
-        .next()
-        .ok_or_else(|| anyhow!("endpoint {}: no address", c.endpoint))?;
-    let allowed = c
-        .allowed_ips
-        .split(',')
-        .filter(|a| !a.trim().is_empty())
-        .map(parse_cidr)
-        .collect::<Result<Vec<_>>>()?;
-    let ka = c
-        .keepalive
-        .parse::<u16>()
-        .ok()
-        .filter(|k| *k > 0)
-        .unwrap_or(25);
-    serve_wg(
-        addr,
-        FLY_MTU,
-        wg_key(&c.private_key)?,
-        vec![PeerConf {
-            public_key: c.public_key.clone(),
-            endpoint: Some(ep),
-            allowed,
-            keepalive: Some(ka),
-        }],
-        PORT,
-        handler,
-        "wg",
-    )
-    .await
-}
-
 /// the router's list of AWS machines as the device's peers
 fn aws_peers(peers_url: &str) -> Result<Vec<PeerConf>> {
     #[derive(serde::Deserialize, Default)]
@@ -291,42 +249,29 @@ pub async fn command() -> Result<()> {
     let to_url = std::env::var("M_GATEWAY_TO").unwrap_or_default();
     let to = parse_to(&to_url)?;
     let pod = std::env::var("POD_NAME").unwrap_or_default();
-    let path = gateway_config(&std::env::var("WG_CONFIGS").unwrap_or_default(), &pod)
-        .map_err(|e| anyhow!("m-gateway: {e:#}"))?;
     let handler = proxy_handler(to.clone());
-    let peer = fly_peer(&path, handler.clone())
-        .await
-        .map_err(|e| anyhow!("m-gateway: {e:#}"))?;
-    crate::logf!(
-        "m-gateway: the WireGuard peer from {path} serves port {PORT}, passed on to {to_url}"
-    );
-    let mut aws = None;
     let keys = std::env::var("WG_AWS_KEYS").unwrap_or_default();
-    if !keys.is_empty() {
-        let key =
-            gateway_config(&keys, &pod).map_err(|e| anyhow!("m-gateway: WG_AWS_KEYS: {e:#}"))?;
-        let gws = crate::awsrunner::aws_gateways().map_err(|e| anyhow!("m-gateway: {e:#}"))?;
-        let n: usize = pod
-            .rsplit_once('-')
-            .and_then(|(_, n)| n.parse().ok())
-            .unwrap_or(0);
-        let gw = gws
-            .get(n)
-            .ok_or_else(|| anyhow!("m-gateway: WG_AWS_GATEWAYS has no address for gateway {n}"))?;
-        let s = aws_device(
-            &key,
-            &gw.address,
-            handler.clone(),
-            format!("{}/gw/aws-peers", to_url.trim_end_matches('/')),
-        )
-        .await
-        .map_err(|e| anyhow!("m-gateway: AWS WireGuard: {e:#}"))?;
-        crate::logf!(
-            "m-gateway: the AWS machines' WireGuard serves {}:{PORT}",
-            gw.address
-        );
-        aws = Some(s);
-    }
+    let key = gateway_config(&keys, &pod).map_err(|e| anyhow!("m-gateway: WG_AWS_KEYS: {e:#}"))?;
+    let gws = crate::awsrunner::aws_gateways().map_err(|e| anyhow!("m-gateway: {e:#}"))?;
+    let n: usize = pod
+        .rsplit_once('-')
+        .and_then(|(_, n)| n.parse().ok())
+        .unwrap_or(0);
+    let gw = gws
+        .get(n)
+        .ok_or_else(|| anyhow!("m-gateway: WG_AWS_GATEWAYS has no address for gateway {n}"))?;
+    let aws = aws_device(
+        &key,
+        &gw.address,
+        handler,
+        format!("{}/gw/aws-peers", to_url.trim_end_matches('/')),
+    )
+    .await
+    .map_err(|e| anyhow!("m-gateway: AWS WireGuard: {e:#}"))?;
+    crate::logf!(
+        "m-gateway: the AWS machines' WireGuard serves {}:{PORT}, passed on to {to_url}",
+        gw.address
+    );
     let health = crate::router::env("HEALTH_ADDR", ":8080");
     let bind = if health.starts_with(':') {
         format!("0.0.0.0{health}")
@@ -354,13 +299,7 @@ pub async fn command() -> Result<()> {
     crate::logf!(
         "m-gateway: stopping: no new connections, waiting up to {grace} s for the requests in flight"
     );
-    let g = Duration::from_secs(grace);
-    match &aws {
-        Some(a) => {
-            tokio::join!(peer.shutdown(g), a.shutdown(g));
-        }
-        None => peer.shutdown(g).await,
-    }
+    aws.shutdown(Duration::from_secs(grace)).await;
     stop.cancel();
     crate::logf!("m-gateway: stopped");
     Ok(())

@@ -31,9 +31,9 @@ fn a_machine_stopped_outside_jarvis_resumes_from_the_newest_snapshot() {
             "a running machine was taken for lost"
         );
         if destroyed {
-            jarvis_kernel::spawner::fly::Fly::destroy(&*kr.k.fly, &m1.id).unwrap_or_default(); // listed no more: "gone"
+            jarvis_kernel::spawner::Runner::destroy(&*kr.k.aws, &m1.id).unwrap_or_default(); // listed no more: "gone"
         } else {
-            kr.k.fly.stop(&m1.id);
+            kr.k.aws.stop(&m1.id);
         }
         kr.lost_tick(&mut seen);
         assert_eq!(
@@ -53,13 +53,12 @@ fn a_machine_stopped_outside_jarvis_resumes_from_the_newest_snapshot() {
             s.lost
         );
         let what = if destroyed {
-            "is gone from Fly outside Jarvis"
+            "vanished outside Jarvis"
         } else {
-            "stopped outside Jarvis at 2026-10-22 09:30:00 UTC"
+            "stopped outside Jarvis"
         };
         for want in [
             format!("Its machine {} {what}", m1.id),
-            "Fly: machine exit → stopped (user)".into(),
             "isn't started again (its keys were in its memory only)".into(),
             format!(
                 "Resume starts a new machine from the newest signed snapshot (machine {}'s, from ",
@@ -115,7 +114,7 @@ fn a_machine_stopped_outside_jarvis_resumes_from_the_newest_snapshot() {
                 && s.kernel.as_ref().is_some_and(|k| k.machine_cert.is_some())
         });
         assert_eq!(
-            kr.k.fly
+            kr.k.aws
                 .machine(&m1.id)
                 .map(|m| m.state)
                 .unwrap_or_default(),
@@ -124,10 +123,11 @@ fn a_machine_stopped_outside_jarvis_resumes_from_the_newest_snapshot() {
         );
         let s = kernel_session(&kr, &sid);
         assert!(s.lost.is_none() && s.error.is_empty(), "{s:?}");
-        let m2 =
-            kr.k.fly
-                .machine(&s.machine_id)
-                .unwrap_or_else(|| panic!("no machine"));
+        let m2 = kr
+            .k
+            .aws
+            .machine(&s.machine_id)
+            .unwrap_or_else(|| panic!("no machine"));
         let (code, body) = kdo(&kr.machine_handler(), &m2, "GET", "/m/snapshot", "");
         assert!(
             code == 200 && body == tarball,
@@ -141,7 +141,7 @@ fn a_machine_stopped_outside_jarvis_resumes_from_the_newest_snapshot() {
 #[test]
 fn a_lost_machine_without_a_snapshot_is_refused() {
     let (kr, sid, m1) = lost_rig();
-    kr.k.fly.stop(&m1.id);
+    kr.k.aws.stop(&m1.id);
     let mut seen = BTreeMap::new();
     kr.lost_tick(&mut seen);
     kr.lost_tick(&mut seen);
@@ -159,7 +159,7 @@ fn a_lost_machine_without_a_snapshot_is_refused() {
         s.state == "failed" && !s.no_snapshot.is_empty() && s.error.contains("it would start empty")
     });
     assert!(
-        kr.k.fly
+        kr.k.aws
             .machine(&m1.id)
             .is_some_and(|m| m.state == "destroyed")
             && kernel_session(&kr, &sid).machine_id.is_empty(),
@@ -171,7 +171,7 @@ fn a_lost_machine_without_a_snapshot_is_refused() {
 #[test]
 fn jarvis_own_stop_is_not_lost() {
     let (kr, sid, m1) = lost_rig();
-    kr.k.fly.stop(&m1.id);
+    kr.k.aws.stop(&m1.id);
     let done = kr.lock(&sid, "pausing").unwrap_or_else(|e| panic!("{e:#}"));
     let mut seen = BTreeMap::new();
     kr.lost_tick(&mut seen);

@@ -533,7 +533,6 @@ mod tests {
         for (runner, want) in [
             ("aws", "AWS"),
             ("fabric", "the fabric"),
-            ("fly", "Fly"),
             ("", "its runner"),
         ] {
             assert_eq!(crate::awsrunner::runner_label(runner), want, "{runner}");

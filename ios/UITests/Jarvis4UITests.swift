@@ -418,7 +418,7 @@ final class Jarvis4UITests: JarvisUITestCase {
     }
 
     // ---- the session's Log (the fake machine writes no supervisor lines; the router records the boot's start)
-    checkLogs(sid, supervisorLine: false, flyStep: false, "running")
+    checkLogs(sid, supervisorLine: false, "running")
 
     // ---- pause → transcript → resume with a prompt (a one-time input the phone signs: the approval shows it)
     guard wait(el("pause-\(sid)"), 60, "Pause") else { return }
@@ -434,7 +434,7 @@ final class Jarvis4UITests: JarvisUITestCase {
       shot("transcript")
       back()
     }
-    checkLogs(sid, supervisorLine: false, flyStep: false, "paused")
+    checkLogs(sid, supervisorLine: false, "paused")
     el("resume-\(sid)").tap()
     answer("Resume", text: "carry on")
     if arrives(el("secure-approve"), 90, "the resume-prompt approval") {

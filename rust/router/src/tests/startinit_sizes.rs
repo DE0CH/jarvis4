@@ -288,16 +288,6 @@ fn the_ladder_keeps_going() {
                     && (mb > 8192 * cpus || mb < 2048 * cpus || mb % 2048 != 0))),
             "{size}: {k} {cpus}×{mb} MB breaks Fly's sizing rules"
         );
-        let g = crate::budget::FlyGuest {
-            cpu_kind: k.into(),
-            cpus,
-            memory_mb: mb,
-        };
-        assert_eq!(
-            crate::machines::size_of(Some(&g)),
-            size,
-            "size_of({size} guest)"
-        );
         let next = next_size(&size);
         assert_eq!(size_mem_gb(&next), 2 * wgb, "after {size} comes {next}");
         size = next;
@@ -311,14 +301,6 @@ fn the_ladder_keeps_going() {
     ] {
         assert_eq!(size_mem_gb(bad), 0, "{bad:?} is a size");
     }
-    assert_eq!(
-        crate::machines::size_of(Some(&crate::budget::FlyGuest {
-            cpu_kind: "shared".into(),
-            cpus: 4,
-            memory_mb: 8192
-        })),
-        ""
-    );
     assert!(
         size_label("16gb") == "8×shared · 16 GB"
             && size_label("32gb") == "8×performance · 32 GB"

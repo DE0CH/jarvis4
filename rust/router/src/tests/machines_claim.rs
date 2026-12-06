@@ -1,10 +1,10 @@
 //! machines and claimdevice tests
 
-use crate::budget::FlyGuest;
+use crate::awsrunner::{Instance, LIST_AWS_MACHINES};
 use crate::claimdevice::MasterCert;
 use crate::core::Doc;
 use crate::inbox::Origin;
-use crate::machines::{FlyMachineDetail, LIST_FLY_MACHINES, ORPHAN_KILL};
+use crate::machines::ORPHAN_KILL;
 use crate::state::{Approval, Started};
 use crate::testutil::{
     TestKey, TestServer, add_session, call, new_test_router, new_test_router_with,
@@ -13,110 +13,86 @@ use jarvis_go::GoTime;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
-fn fly_m(id: &str, state: &str, created: &str, router_url: &str) -> FlyMachineDetail {
-    let mut m = FlyMachineDetail {
+fn aws_m(id: &str, state: &str, created: GoTime) -> Instance {
+    Instance {
         id: id.into(),
         state: state.into(),
-        created_at: created.into(),
-        region: "lhr".into(),
+        launched: created,
+        region: "eu-west-2".into(),
+        type_: "m6i.large".into(),
         ..Default::default()
-    };
-    m.config.image = "ghcr.io/de0ch/jarvis4-session@sha256:abc".into();
-    m.config.guest = Some(FlyGuest {
-        cpu_kind: "shared".into(),
-        cpus: 4,
-        memory_mb: 4096,
-    });
-    m.config.env.insert("JARVIS2_URL".into(), router_url.into());
-    m
+    }
 }
-
-const PROD_URL: &str = "http://jarvis4-box._peer.internal:8081";
 
 #[test]
 fn machines_view() {
     let t = new_test_router();
-    add_session(&t, "s1", "running", "m-cur", false);
+    add_session(&t, "s1", "running", "i-cur", false);
     t.st.do_(|d| {
-        d.machines.insert("m-old".into(), "s1".into()); // an earlier machine of s1 Fly still lists
+        d.machines.insert("i-old".into(), "s1".into());
     });
     let now = GoTime::parse("2026-10-11T12:00:00Z").unwrap_or_default();
     let (old, fresh) = (
-        GoTime::from_unix(now.unix() - 7200).rfc3339(),
-        GoTime::from_unix(now.unix() - 60).rfc3339(),
+        GoTime::from_unix(now.unix() - 7200),
+        GoTime::from_unix(now.unix() - 60),
     );
     let vs = t.machines_view(
         &[
-            fly_m("m-cur", "started", &old, PROD_URL),
-            fly_m("m-old", "stopped", &old, PROD_URL),
-            fly_m("m-orphan", "stopped", &old, PROD_URL),
-            fly_m(
-                "m-test",
-                "started",
-                &old,
-                "http://e2e-peer-1._peer.internal:8081",
-            ),
-            fly_m("m-new", "started", &fresh, PROD_URL),
-            fly_m("m-gone", "destroyed", &old, PROD_URL),
+            aws_m("i-cur", "started", old),
+            aws_m("i-old", "stopped", old),
+            aws_m("i-orphan", "stopped", old),
+            aws_m("i-new", "started", fresh),
+            aws_m("i-gone", "destroyed", old),
         ],
         now,
     );
-    assert!(vs.len() == 5 && vs[0].id == "m-new", "list {vs:?}");
+    assert!(vs.len() == 4 && vs[0].id == "i-new", "list {vs:?}");
     let by = |id: &str| vs.iter().find(|v| v.id == id).cloned().unwrap_or_default();
-    let v = by("m-cur");
+    let v = by("i-cur");
     assert!(
-        v.session_id == "s1"
-            && v.current
-            && !v.test
-            && !v.no_destroy.is_empty()
-            && v.size == "medium"
-            && v.guest == "4×shared · 4 GB",
+        v.session_id == "s1" && v.current && !v.no_destroy.is_empty() && v.guest == "m6i.large",
         "session machine {v:?}"
     );
-    let v = by("m-old");
+    let v = by("i-old");
     assert!(
         v.session_id == "s1" && !v.current && !v.no_destroy.is_empty(),
         "earlier machine {v:?}"
     );
-    let v = by("m-orphan");
+    let v = by("i-orphan");
     assert!(
-        v.session_id.is_empty() && v.no_destroy.is_empty() && !v.test,
+        v.session_id.is_empty() && v.no_destroy.is_empty(),
         "orphan {v:?}"
     );
-    let v = by("m-test");
-    assert!(v.test && v.no_destroy.is_empty(), "test machine {v:?}");
     assert!(
-        !by("m-new").no_destroy.is_empty(),
+        !by("i-new").no_destroy.is_empty(),
         "a machine minutes old (a Start in flight) offered Destroy"
     );
 }
 
-static FLEET: Mutex<Vec<FlyMachineDetail>> = Mutex::new(vec![]);
+static FLEET: Mutex<Vec<Instance>> = Mutex::new(vec![]);
 static KILLED: Mutex<Vec<String>> = Mutex::new(vec![]);
 
 #[test]
 fn destroy_orphan_only_kills_machines_with_no_session() {
     let _g = crate::testutil::serial();
     let t = new_test_router();
-    add_session(&t, "s1", "running", "m-cur", false);
+    add_session(&t, "s1", "running", "i-cur", false);
     t.st.do_(|d| {
-        d.started.insert("m-started".into(), Started::default());
+        d.started.insert("i-started".into(), Started::default());
     });
-    let old = GoTime::from_unix(GoTime::now().unix() - 3600)
-        .utc()
-        .rfc3339();
+    let old = GoTime::from_unix(GoTime::now().unix() - 3600).utc();
     *FLEET.lock().unwrap_or_else(|e| e.into_inner()) = vec![
-        fly_m("m-cur", "started", &old, PROD_URL),
-        fly_m("m-started", "started", &old, PROD_URL),
-        fly_m("m-orphan", "stopped", &old, PROD_URL),
-        fly_m("m-new", "started", &GoTime::now().utc().rfc3339(), PROD_URL),
+        aws_m("i-cur", "started", old),
+        aws_m("i-started", "started", old),
+        aws_m("i-orphan", "stopped", old),
+        aws_m("i-new", "started", GoTime::now().utc()),
     ];
     KILLED.lock().unwrap_or_else(|e| e.into_inner()).clear();
     let (ol, ok) = (
-        *LIST_FLY_MACHINES.read().unwrap_or_else(|e| e.into_inner()),
+        *LIST_AWS_MACHINES.read().unwrap_or_else(|e| e.into_inner()),
         *ORPHAN_KILL.read().unwrap_or_else(|e| e.into_inner()),
     );
-    *LIST_FLY_MACHINES.write().unwrap_or_else(|e| e.into_inner()) =
+    *LIST_AWS_MACHINES.write().unwrap_or_else(|e| e.into_inner()) =
         || Ok(FLEET.lock().unwrap_or_else(|e| e.into_inner()).clone());
     *ORPHAN_KILL.write().unwrap_or_else(|e| e.into_inner()) = |_, id| {
         KILLED
@@ -127,7 +103,7 @@ fn destroy_orphan_only_kills_machines_with_no_session() {
     };
     let killed = || KILLED.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        for id in ["m-cur", "m-new"] {
+        for id in ["i-cur", "i-new"] {
             let e = t
                 .destroy_orphan(id)
                 .err()
@@ -135,24 +111,22 @@ fn destroy_orphan_only_kills_machines_with_no_session() {
             assert!(crate::drain::is_busy(&e), "{id}: {e:#}");
         }
         assert!(
-            t.destroy_orphan("m-nope").is_err(),
-            "destroyed a machine Fly doesn't list"
+            t.destroy_orphan("i-nope").is_err(),
+            "destroyed a machine AWS doesn't list"
         );
         assert!(killed().is_empty(), "killed {:?}", killed());
         assert!(
-            t.destroy_orphan("m-orphan").is_ok() && killed() == ["m-orphan"],
+            t.destroy_orphan("i-orphan").is_ok() && killed() == ["i-orphan"],
             "orphan {:?}",
             killed()
         );
-        // one the router started that no session names (Started and Machines are set together at a start, so this is
-        // a destroyed session's machine left behind): an orphan too
         assert!(
-            t.destroy_orphan("m-started").is_ok() && killed().len() == 2,
+            t.destroy_orphan("i-started").is_ok() && killed().len() == 2,
             "left behind {:?}",
             killed()
         );
     }));
-    *LIST_FLY_MACHINES.write().unwrap_or_else(|e| e.into_inner()) = ol;
+    *LIST_AWS_MACHINES.write().unwrap_or_else(|e| e.into_inner()) = ol;
     *ORPHAN_KILL.write().unwrap_or_else(|e| e.into_inner()) = ok;
     if let Err(p) = res {
         std::panic::resume_unwind(p);

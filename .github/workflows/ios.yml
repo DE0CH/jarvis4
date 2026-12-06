@@ -6,7 +6,7 @@ name: ios
 # only when the walkthrough, the interop test and the replica of this very commit pass.
 on:
   push:
-    paths: [ios/**, core/**, tasks/**, infra/setup.py, infra/fly-token.sh, infra/fly-read-token.sh, infra/run-volumes.py, infra/run_volumes_test.py, infra/test-postgres.sh, e2e/testdata/**, policy/**, tools/**, .github/workflows/ios.yml, .github/actions/ios-simulator/**, rust/replica-setup/**, rust/ios-ci/**, rust/router/**, rust/kernel/**, rust/sig/**, rust/doc/**, rust/nethttp/**, rust/go/**, rust/Cargo.lock]
+    paths: [ios/**, core/**, tasks/**, infra/setup.py, infra/test-postgres.sh, e2e/testdata/**, policy/**, tools/**, .github/workflows/ios.yml, .github/actions/ios-simulator/**, rust/ios-ci/**, rust/router/**, rust/kernel/**, rust/sig/**, rust/doc/**, rust/nethttp/**, rust/go/**, rust/Cargo.lock]
   workflow_dispatch:
 # one group per ref: a newer push replaces the run still waiting to start (only the newest queued run is kept), and
 # never cancels one in progress
@@ -261,157 +261,10 @@ jobs:
         if: always()
         with: { name: results, path: out }
 
-  replica:
-    # The phone replica, the gate before TestFlight: the app's RELEASE build (the TestFlight configuration; only the
-    # router address and the keys' git ref differ) on the simulator matching Deyao's iPhone (iPhone 17 = iPhone18,3,
-    # iOS 27.0, Xcode 27.0: .github/actions/ios-simulator), Face ID enrolled and driven by ios/ci/replica-host.py, every
-    # flow tapped by ReplicaUITests (recorded; a blank screen or a stuck state fails it) against a real throwaway Jarvis 4
-    # on this runner (rust/ios-ci replica: this commit's core and router, real Fly session machines reaching the
-    # router over a WireGuard peer of their own) and a real GitHub repo's deploy keys. The setup session's part is
-    # rust/replica-setup on the same runner. Secrets: the `replica` environment (main only).
-    needs: compile
-    if: github.ref == 'refs/heads/main'
-    runs-on: xcode-27
-    environment: replica
-    timeout-minutes: 180
-    # one replica at a time: the test repo's deploy keys and the leftover sweep are shared by every run
-    concurrency: { group: replica, cancel-in-progress: false }
-    permissions: { contents: write }   # the keys branch replica-keys-<run>, deleted at the end
-    env:
-      REPLICA_FLY_TOKEN: ${{ secrets.REPLICA_FLY_TOKEN }}
-      REPLICA_REPO_TOKEN: ${{ secrets.REPLICA_REPO_TOKEN }}
-      REPLICA_REPO: DE0CH/jarvis4-replica-test
-      REPLICA_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: The replica environment's secrets
-        run: |
-          ok=0
-          for s in REPLICA_FLY_TOKEN REPLICA_REPO_TOKEN; do [ -n "${!s}" ] || { echo "::error::secret $s is missing from the GitHub environment 'replica' (docs/RUNBOOK.md \"The phone replica\")"; ok=1; }; done
-          exit $ok
-      - uses: actions/setup-go@v5
-        with: { go-version: "1.25", cache: false }
-      - name: Xcode 27.0 and a booted iPhone 17 (iPhone18,3) on iOS 27.0, as Deyao's phone
-        uses: ./.github/actions/ios-simulator
-        with: { name: replica }
-      - name: Record the device
-        run: |
-          mkdir -p out && echo "device: $SIM_DEVICE" | tee out/device.txt
-      - run: brew install xcodegen flyctl rclone
-      - name: The teardown's volume sweep (infra/run-volumes.py) against a fake Fly
-        run: python3 -I infra/run_volumes_test.py
-      - name: ios-ci (rust/ios-ci, the stand-ins and the replica's stack), built
-        run: |
-          cd rust && (rustup show active-toolchain || rustup toolchain install) && cargo build --release --locked -p ios-ci
-          echo "IOS_CI=$PWD/target/release/ios-ci" >> "$GITHUB_ENV"
-      - name: Earlier runs' leftovers (machines, peers, the test repo's deploy keys)
-        env: { GH_TOKEN: "${{ secrets.REPLICA_REPO_TOKEN }}" }
-        run: |
-          "$IOS_CI" replica sweep
-          for k in $(gh api "repos/$REPLICA_REPO/keys" -q '.[].id'); do gh api -X DELETE "repos/$REPLICA_REPO/keys/$k" && echo "deploy key $k removed"; done
-          [ "$(gh api "repos/$REPLICA_REPO/keys" -q length)" = 0 ]
-      - name: The throwaway Jarvis 4 (core, router, WireGuard peer, backup bucket)
-        run: '"$IOS_CI" replica up "$RUNNER_TEMP/stack"'
-      - name: The keys branch (the Release build reads the throwaway box and setup keys from it)
-        run: |
-          B="replica-keys-$REPLICA_RUN"
-          # an orphan branch with keys/ only: the Release build reads nothing else from it, and a branch carrying
-          # .github/workflows is refused to the job's token whenever they differ from main's
-          git worktree add -q --orphan -b "$B" "$RUNNER_TEMP/keys-wt"
-          cp -R keys "$RUNNER_TEMP/keys-wt/keys"
-          cp "$RUNNER_TEMP/stack/keys/box.pub" "$RUNNER_TEMP/stack/keys/setup.pub" "$RUNNER_TEMP/keys-wt/keys/"
-          cd "$RUNNER_TEMP/keys-wt"
-          git -c user.name=jarvis4-replica -c user.email=replica@invalid add keys && git -c user.name=jarvis4-replica -c user.email=replica@invalid commit -qm "phone replica $REPLICA_RUN: the throwaway box and setup keys [skip ci]"
-          git push -q origin "HEAD:refs/heads/$B"
-          echo "KEYS_REF=$B" >> "$GITHUB_ENV"
-          for _ in $(seq 30); do
-            curl -sf "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$B/keys/box.pub" | cmp -s - "$RUNNER_TEMP/stack/keys/box.pub" && { echo "ok: $B"; exit 0; }
-            sleep 2
-          done
-          echo "::error::the keys branch isn't served by raw.githubusercontent.com"; exit 1
-      - name: Enrol Face ID, stream logs
-        run: |
-          xcrun simctl spawn "$SIM_UDID" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1
-          xcrun simctl spawn "$SIM_UDID" notifyutil -p com.apple.BiometricKit.enrollmentChanged
-          nohup xcrun simctl spawn "$SIM_UDID" log stream --style compact --level debug \
-            --predicate 'process == "Jarvis4"' > out/sim.log 2>&1 &
-      - name: A test photo in the simulator's library (the replica attaches it on New session)
-        run: |
-          python3 ios/ci/test-photo.py "$RUNNER_TEMP/ci-photo.png" && xcrun simctl addmedia "$SIM_UDID" "$RUNNER_TEMP/ci-photo.png"
-          # open Photos once so the library is indexed before the test: the first picker of a fresh simulator's life
-          # (the light walkthrough) twice hung the whole simulator ("Failed to get screenshot: Timed out") right after Add
-          xcrun simctl launch "$SIM_UDID" com.apple.mobileslideshow && sleep 25 && xcrun simctl terminate "$SIM_UDID" com.apple.mobileslideshow || true
-      - name: The setup session's answers (rust/replica-setup)
-        run: |
-          command -v rustup > /dev/null || { curl -fsSL https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
-          cd rust && (rustup show active-toolchain || rustup toolchain install) && cargo build --release --locked -p replica-setup
-      - name: Build for testing (Release; only the router address and the keys ref differ)
-        working-directory: ios
-        run: |
-          xcodegen generate
-          set -o pipefail
-          xcodebuild build-for-testing -project Jarvis4.xcodeproj -scheme Jarvis4 -configuration Release \
-            -destination "id=$SIM_UDID" -derivedDataPath ../dd \
-            JARVIS_BASE=http://127.0.0.1:18080/ JARVIS_KEYS_REF="$KEYS_REF" \
-            2>&1 | tee ../xcodebuild.log | grep -E "error:|\*\* " || true
-          grep -q "TEST BUILD SUCCEEDED" ../xcodebuild.log
-      - name: Every flow (video + screenshots)
-        run: |
-          W="$RUNNER_TEMP/stack"
-          # the stack's env (setup.py pointed at it, REPLICA_W, REPLICA_PY) for the setup session's answers
-          . "$W/env"
-          export JARVIS_KEYS_DIR="$W/keys"
-          # the host opens the app's saved encrypted backup with tools/decrypt-backup.py (needs cryptography)
-          nohup "$W/venv/bin/python" ios/ci/replica-host.py "$SIM_UDID" "$PWD/rust/target/release/replica-setup" > out/host.log 2>&1 &
-          # a deploy key ever seen on the test repo (the repos flow checks it was added, then removed)
-          ( while :; do n=$(GH_TOKEN="$REPLICA_REPO_TOKEN" gh api "repos/$REPLICA_REPO/keys" -q length 2>/dev/null || echo 0); [ "$n" -gt 0 ] && touch "$W/key-seen"; sleep 5; done ) > /dev/null 2>&1 &
-          sleep 1
-          nohup xcrun simctl io "$SIM_UDID" recordVideo --codec=h264 --force out/replica.mp4 > out/video.log 2>&1 &
-          VP=$!
-          for try in 1 2; do
-            rm -rf replica.xcresult
-            (cd ios && TEST_RUNNER_REPLICA_REPO="$REPLICA_REPO" \
-              xcodebuild test-without-building -project Jarvis4.xcodeproj -scheme Jarvis4 -configuration Release \
-              -only-testing:Jarvis4UITests/ReplicaUITests/testReplica -destination "id=$SIM_UDID" -derivedDataPath ../dd \
-              -resultBundlePath ../replica.xcresult 2>&1 | tee ../test.log | grep -E "error:|Test Case|\*\* " || true)
-            # the simulator's own faults (it didn't launch the app, or XCTest timed out reading it) before the Reset's
-            # stores were written (the stack is still empty) are retried once; anything later is the result
-            grep -q "Failed to launch\|Timed out while evaluating UI query" test.log && ! grep -q "reset-done" out/host.log || break
-            echo "the simulator failed before the Reset: once more"; cp test.log out/test-try$try.log
-            xcrun simctl terminate "$SIM_UDID" dev.de0ch.jarvis4 || true; sleep 10
-          done
-          kill -INT $VP; sleep 5
-          grep -q "TEST EXECUTE SUCCEEDED\|\*\* TEST SUCCEEDED" test.log
-      - name: Failures as annotations (readable without signing in)
-        if: failure()
-        run: |
-          grep -hE "error: .*(XCTAssert|failed|Fail)" test.log 2>/dev/null | sed -E 's/.*error: //' | head -40 | while IFS= read -r l; do echo "::error::$l"; done || true
-      - name: Export results
-        if: always()
-        run: |
-          mkdir -p out/shots
-          xcrun xcresulttool export attachments --path replica.xcresult --output-path out/shots || true
-          cp test.log out/ 2>/dev/null || true
-          grep -n "error:" xcodebuild.log | head -100 > out/build-errors.txt || true
-          for f in core.log router.log m-gateway.log s3.log setup.log; do cp "$RUNNER_TEMP/stack/$f" out/ 2>/dev/null || true; done
-          gzip -f out/sim.log 2>/dev/null || true
-          mkdir -p out/crash
-          find ~/Library/Logs/DiagnosticReports -newer ios/project.yml -name "*.ips" -exec cp {} out/crash/ \; 2>/dev/null || true
-      - name: Teardown (this run's machines, peer and keys branch; the test repo's deploy keys)
-        if: always()
-        env: { GH_TOKEN: "${{ secrets.REPLICA_REPO_TOKEN }}" }
-        run: |
-          "$IOS_CI" replica down "$RUNNER_TEMP/stack" || true
-          [ -n "${KEYS_REF:-}" ] && git push -q origin --delete "$KEYS_REF" && echo "branch $KEYS_REF deleted" || true
-          for k in $(gh api "repos/$REPLICA_REPO/keys" -q '.[].id' 2>/dev/null); do gh api -X DELETE "repos/$REPLICA_REPO/keys/$k" && echo "deploy key $k removed"; done || true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: replica, path: out }
-
   testflight:
-    # main only, after the walkthrough, the interop test and the phone replica of this commit pass
+    # main only, after the walkthrough and the interop test of this commit pass
     if: github.ref == 'refs/heads/main'
-    needs: [simulator, interop, replica]
+    needs: [simulator, interop]
     runs-on: macos-26
     environment: release
     timeout-minutes: 60

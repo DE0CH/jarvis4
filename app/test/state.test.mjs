@@ -5,7 +5,7 @@ import { stateFrom } from "../src/lib/state.ts";
 
 // an api/state answer as the router sends it (rust/router/src/leases.rs leaseView; the iPhone taken over with a note, a waiter)
 const answer = {
-  sessions: [{ id: "sd6ffa6e31fad20fa", state: "running" }], approvals: [], core: { up: true }, budget: null, fly: null, flyApp: "jarvis4-sessions",
+  sessions: [{ id: "sd6ffa6e31fad20fa", state: "running" }], approvals: [], core: { up: true }, budget: null,
   repos: [], inbox: [], inboxBatches: [], browserbaseBudget: { spentUsd: 1 },
   leases: [
     { name: "wechat-phone", holder: null, queue: [], log: [] },
@@ -31,7 +31,6 @@ test("a field the router leaves out gets its empty value", () => {
   assert.deepEqual([s.sessions, s.approvals, s.repos, s.inbox, s.inboxBatches, s.leases], [[], [], [], [], [], []]);
   assert.deepEqual(s.core, { up: false });
   assert.equal(s.budget, null);
-  assert.equal(s.fly, null);
 });
 
 test("a box with no core warns about the kernel, never the core", async () => {

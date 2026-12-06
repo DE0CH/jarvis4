@@ -42,9 +42,8 @@ esac
 LOC="${LOCATION:-fsn1}"; PRIVATE_ALLOW="${PRIVATE_ALLOW:-}"
 export BOX_KIND PRIVATE_IP NETWORK="${NETWORK:-jarvis2}"
 export HCLOUD_PROJECT_TOKEN="${HCLOUD_PROJECT_TOKEN:-${HETZNER_JARVIS2_MOCK_API:-}}"
-: "${HCLOUD_PROJECT_TOKEN:?}" "${JARVIS2_FLY_TOKEN:?}"
-# the control box defaults to NO peer (above); a control box rebuilt after the old one is gone: WG_PEER=jarvis2-box
-PEER="${WG_PEER:-none}"; CFENV="${CF_ENV:-$D/cloudflare.env}"; KOUT="${KEYS_OUT:-$HERE/../keys}"
+: "${HCLOUD_PROJECT_TOKEN:?}"
+CFENV="${CF_ENV:-$D/cloudflare.env}"; KOUT="${KEYS_OUT:-$HERE/../keys}"
 DEFAULT_LABELS="{\"role\":\"jarvis2-$BOX_KIND\"}"
 export FIREWALL="${FIREWALL:-jarvis2}" LABELS="${LABELS:-$DEFAULT_LABELS}"
 if [ "$BOX_KIND" = control ]; then
@@ -59,14 +58,7 @@ if [ -n "$DEBUG_SSH_PUB" ]; then
 fi
 export DEBUG_SSH="${DEBUG_SSH_PUB:+1}"
 UD="$(mktemp)"; KEY="$(mktemp -d)"; trap 'rm -rf "$UD" "$KEY"' EXIT; chmod 600 "$UD"
-# a fresh WireGuard peer for the box (router/wg.go); machines reach it as $PEER._peer.internal (production:
-# jarvis2-box, MACHINE_URL in k8s/control/apps/router/router.yaml). Its config goes only into the box (user-data).
 : > "$KEY/wg.conf"
-if [ "$BOX_KIND" = control ] && [ "$PEER" != none ]; then
-  FLY_API_TOKEN="$JARVIS2_FLY_TOKEN" flyctl wireguard remove jarvis2-370 "$PEER" >/dev/null 2>&1 || true
-  rm -f "$KEY/wg.conf" # flyctl refuses to write over a file, even an empty one
-  (umask 077; FLY_API_TOKEN="$JARVIS2_FLY_TOKEN" flyctl wireguard create jarvis2-370 lhr "$PEER" "$KEY/wg.conf" >/dev/null)
-fi
 # the box key: it vouches for every core this box starts. Its private half goes only into the box (user-data);
 # its public half into git (keys/box-next.pub, then keys/box.pub), where the app checks the core's identity against it.
 mkdir -p "$KOUT"

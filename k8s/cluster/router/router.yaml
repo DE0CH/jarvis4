@@ -17,7 +17,7 @@ spec:
   selector: { matchLabels: { app: router } }
   template:
     # secrets-rev*: bumped by infra/router-secrets.py so a changed Secret restarts the pod (envFrom is read at start)
-    metadata: { labels: { app: router }, annotations: { jarvis2/secrets-rev-fabric: "06fb8763bc6f", jarvis2/secrets-rev: "7e99c39a0a2c", jarvis2/secrets-rev-wg: "ec3a90144137", jarvis2/secrets-rev-backup: "97ba541b62b5", jarvis2/secrets-rev-github: "8f78d40c37d3", jarvis2/secrets-rev-flyorgs: "000000000000", jarvis2/secrets-rev-flypersonal: "000000000000", jarvis2/secrets-rev-flyvolumes: "cdd49966c8fa", jarvis2/secrets-rev-browserbase: "000000000000", jarvis2/secrets-rev-devices: "39dda4058b05", jarvis2/secrets-rev-livepush: "6a06c8dfcc21", jarvis2/secrets-rev-runners: "ccc9be3313ca", jarvis2/secrets-rev-seal: "a15a0781d2da", jarvis2/secrets-rev-objects: "03e5615482c8", jarvis2/secrets-rev-db: "b74deeb37161", jarvis2/secrets-rev-aws: "570a44bf9b3d" } }
+    metadata: { labels: { app: router }, annotations: { jarvis2/secrets-rev-fabric: "06fb8763bc6f", jarvis2/secrets-rev: "7e99c39a0a2c", jarvis2/secrets-rev-backup: "97ba541b62b5", jarvis2/secrets-rev-github: "8f78d40c37d3", jarvis2/secrets-rev-browserbase: "000000000000", jarvis2/secrets-rev-devices: "39dda4058b05", jarvis2/secrets-rev-livepush: "6a06c8dfcc21", jarvis2/secrets-rev-runners: "ccc9be3313ca", jarvis2/secrets-rev-seal: "a15a0781d2da", jarvis2/secrets-rev-objects: "03e5615482c8", jarvis2/secrets-rev-db: "b74deeb37161", jarvis2/secrets-rev-aws: "570a44bf9b3d" } }
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -52,15 +52,13 @@ spec:
             - { name: SESSION_IMAGE_SIG, value: "MEQCIHncqb5d8Ny4VYU272CCr2DKxpC5kVyH2TZ/jC+KPfHEAiALGaaSfSkK1ZU42d70CPPB7Wo7Q9khIZqhIxNe9SOVqw==" }
             # every earlier CI-pinned session image with its signature (session-image-sigs.txt here, images.yml)
             - { name: SESSION_IMAGE_SIGS_FILE, value: /sigs/session-image-sigs.txt }
-            - { name: FLY_REGION, value: lhr }
+            - { name: SESSION_REGION, value: lhr }
             # default runner for new sessions that name none: fabric (gVisor on Spot EC2 with On-Demand fallback,
-            # docs/PLAN-fabric.md); aws and fly remain available when picked explicitly
+            # docs/PLAN-fabric.md); aws remains available when picked explicitly
             - { name: DEFAULT_RUNNER, value: fabric }
             # the AWS machines' logs (rust/router/src/awslogs.rs): the shipper in jarvis2-obs (k8s/cluster/obs/aws-log-shipper.yaml)
             - { name: AWS_LOG_SHIPPER_URL, value: "http://aws-log-shipper.jarvis2-obs.svc.cluster.local:3100/loki/api/v1/push" }
             - { name: WG_AWS_GATEWAYS, value: "EEHeJdYheW1fsC/HSnqReGYMbkW9UUuh5QTMvwfEDmU=@10.99.0.1,w8kqS2AxSl8b5OxibyMWLf83GxMCjLEJel98M0vaykg=@10.99.0.2" }
-            # the router's WireGuard peer in Fly org jarvis2-370 (fly wireguard create jarvis2-370 lhr jarvis4-box)
-            - { name: MACHINE_URL, value: "http://jarvis4-box._peer.internal:8081,http://jarvis4-gw-b._peer.internal:8081" }
             # Access apps (infra/cloudflare.py --cluster; none is secret): "Jarvis 4", "Jarvis 4 setup", "Jarvis 4 devices",
             # "Jarvis 4 health" (its one service token is Grafana's uptime probe's, jarvis2-health-probe)
             - { name: ACCESS_APP_AUD, value: 964d35b645828a89427a2d56f56322de7022d8e1540c01a8e81d1cf5476027fc }
@@ -75,10 +73,10 @@ spec:
             - { name: SETUP_KEY, value: "BEhYIkmGeCkg7D8vdKhRe8b00asMI8a9EyXNW41eBbIphkf6lZmy/c9FsRlqoXLD5JyRZgVOxLzM7OBv47Uy2Ms=" }
             # each session's channel goes under the Discord category "Jarvis 4" (guild 1482150592414486748)
             - { name: DISCORD_SESSIONS_CATEGORY, value: "Jarvis 4" }
-            # the one cap on Fly (app jarvis4-sessions) + AWS session spend (rust/router/src/budget.rs, awsbudget.go): DM at
-            # USD 135, every running session paused at USD 150 a month (Deyao, 2026-11-25)
-            - { name: FLY_BUDGET_USD, value: "150" }
-            - { name: FLY_BUDGET_WARN_USD, value: "135" }
+            # AWS + fabric session spend cap (rust/router/src/budget.rs, awsbudget.rs): DM at USD 135, every running
+            # session paused at USD 150 a month (Deyao, 2026-11-25)
+            - { name: BUDGET_USD, value: "150" }
+            - { name: BUDGET_WARN_USD, value: "135" }
             - { name: BROWSERBASE_BUDGET_USD, value: "10" }
             - { name: BROWSERBASE_BUDGET_WARN_USD, value: "8" }
             # the fabric runner (rust/router/src/fabricrunner.rs, docs/PLAN-fabric.md): its listener for the fabric machines
@@ -93,7 +91,7 @@ spec:
             - { name: FABRIC_SESSION_IMAGE_SIG, value: "MEUCIQClslO+Shl1BfmKwDi0enrErir3h0nwK+hsnrql4FH4JwIgZ8RGNtf3o/Hch7zeTxpdPYhwKgY8uUu/jmQOk0TE1WA=" }
           # SOPS-encrypted to the cluster's age key (k8s/cluster/secrets, infra/router-secrets.py --box cluster).
           # router-secrets-github stays LAST: with a key in several envFrom sources the last one wins
-          envFrom: [{ secretRef: { name: router-secrets, optional: true } }, { secretRef: { name: router-secrets-backup, optional: true } }, { secretRef: { name: router-secrets-flyorgs, optional: true } }, { secretRef: { name: router-secrets-flypersonal, optional: true } }, { secretRef: { name: router-secrets-flyvolumes, optional: true } }, { secretRef: { name: router-secrets-browserbase, optional: true } }, { secretRef: { name: router-secrets-devices, optional: true } }, { secretRef: { name: router-secrets-livepush, optional: true } }, { secretRef: { name: router-secrets-runners, optional: true } }, { secretRef: { name: router-db } }, { secretRef: { name: router-secrets-objects } }, { secretRef: { name: router-seal } }, { secretRef: { name: router-secrets-aws, optional: true } }, { secretRef: { name: router-secrets-fabric, optional: true } }, { secretRef: { name: router-secrets-github, optional: true } }]
+          envFrom: [{ secretRef: { name: router-secrets, optional: true } }, { secretRef: { name: router-secrets-backup, optional: true } }, { secretRef: { name: router-secrets-browserbase, optional: true } }, { secretRef: { name: router-secrets-devices, optional: true } }, { secretRef: { name: router-secrets-livepush, optional: true } }, { secretRef: { name: router-secrets-runners, optional: true } }, { secretRef: { name: router-db } }, { secretRef: { name: router-secrets-objects } }, { secretRef: { name: router-seal } }, { secretRef: { name: router-secrets-aws, optional: true } }, { secretRef: { name: router-secrets-fabric, optional: true } }, { secretRef: { name: router-secrets-github, optional: true } }]
           ports: [{ containerPort: 8080 }, { name: fabric, containerPort: 3128 }]
           readinessProbe: { httpGet: { path: /readyz, port: 8080 }, periodSeconds: 2, failureThreshold: 1 }
           volumeMounts: [{ name: data, mountPath: /data }, { name: sigs, mountPath: /sigs, readOnly: true }]
@@ -191,30 +189,25 @@ spec:
   minReadySeconds: 10
   selector: { matchLabels: { app: m-gateway } }
   template:
-    metadata: { labels: { app: m-gateway }, annotations: { jarvis4/rollout-check: "1", jarvis2/secrets-rev-wg-b: "73e3aa9dc695", jarvis2/secrets-rev-wg-aws: "b5922b667c9f" } }
+    metadata: { labels: { app: m-gateway }, annotations: { jarvis4/rollout-check: "1", jarvis2/secrets-rev-wg-aws: "b5922b667c9f" } }
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 1800
-      securityContext: { fsGroup: 65532 } # wg.conf is mode 0440: readable through the group
+      securityContext: { fsGroup: 65532 }
       containers:
         - name: m-gateway
           image: ghcr.io/de0ch/jarvis4-router:sha-d28354473cf5@sha256:fa4e9a05602db6d7e8131ad9ffd5712c1223f9305709d37bf468f4521d153b2d
           args: [m-gateway]
           env:
             - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
-            - { name: WG_CONFIGS, value: "/wg-a/wg.conf,/wg-b/wg.conf" }
             - { name: M_GATEWAY_TO, value: "http://router.jarvis4-router.svc.cluster.local:8081" }
             # the AWS machines' WireGuard (rust/router/src/wgserve.rs): this pod's address by its ordinal; WG_AWS_KEYS from the Secret
             - { name: WG_AWS_GATEWAYS, value: "EEHeJdYheW1fsC/HSnqReGYMbkW9UUuh5QTMvwfEDmU=@10.99.0.1,w8kqS2AxSl8b5OxibyMWLf83GxMCjLEJel98M0vaykg=@10.99.0.2" }
           envFrom: [{ secretRef: { name: router-wg-aws, optional: true } }]
           readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 2, failureThreshold: 2 }
-          volumeMounts: [{ name: wg-a, mountPath: /wg-a, readOnly: true }, { name: wg-b, mountPath: /wg-b, readOnly: true }]
           resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 128Mi } }
           securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
-      volumes:
-        - { name: wg-a, secret: { secretName: router-wg, defaultMode: 0440 } }
-        - { name: wg-b, secret: { secretName: router-wg-b, defaultMode: 0440 } }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -228,6 +221,6 @@ spec:
       ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
     - to: [{ podSelector: { matchLabels: { app: router } } }]
       ports: [{ port: 8081 }]
-    # Fly's WireGuard gateway (lhr1.gateway.6pn.dev)
+    # AWS EC2 session instances' WireGuard peers
     - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16] } }]
       ports: [{ port: 51820, protocol: UDP }]

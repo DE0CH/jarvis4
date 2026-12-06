@@ -631,6 +631,12 @@ impl Default for AwsApi {
     }
 }
 
+impl super::AwsRunner for AwsApi {
+    fn configure(&self, creds: AwsCredentials) {
+        AwsApi::configure(self, creds);
+    }
+}
+
 impl Runner for AwsApi {
     /// one RunInstances from the region's launch template: the size's instance type, its one volume (ROOT_GB +
     /// diskGb), the source tag, the Ignition user-data → the instance id (volume "": nothing of its own to delete)

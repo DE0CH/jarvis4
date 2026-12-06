@@ -7,7 +7,7 @@ use super::super::fabric::{
 };
 use super::super::{
     INFO_FABRIC, REASON_FABRIC, REASON_FABRIC_BUSY, REASON_NO_FABRIC_KEY, REASON_NOT_DESTROYED,
-    REASON_NOT_STARTED, REASON_WRONG_IMAGE, SESSION_REPO, SpawnInput, object, runner_of,
+    REASON_NOT_STARTED, REASON_WRONG_IMAGE, SpawnInput, object, runner_of,
 };
 use super::{Rig, id_of, kill_cert, open_spawner, reason, rig};
 use crate::kt::{TestServer, source, source_content};
@@ -284,10 +284,7 @@ fn fabric_spawn_init_kill() {
     let again = sp.spawn(&nin).unwrap_or_else(|e| panic!("{e:#}"));
     assert_eq!(id_of(&again), id_of(&first), "a repeated spawn");
     // nothing went to Fly
-    assert!(
-        f.r.fly.st().ms.is_empty() && f.r.fly.st().vols.is_empty(),
-        "a fabric spawn reached Fly"
-    );
+    assert!(f.r.aws.st().ms.is_empty(), "a fabric spawn reached AWS");
     // being placed: not started; created on a host with its first process running (hermit's phase supervisor): up
     let r1 = sp.init(&id);
     assert_eq!(
@@ -366,7 +363,7 @@ fn fabric_spawn_init_kill() {
     );
     // a restart keeps the machines and their conversations (a kill again answers the same cert; the tokens are sent
     // again, as the Fly token is)
-    let sp2 = Arc::new(open_spawner(&f.r.w, &f.r.path, f.r.fly.clone()));
+    let sp2 = Arc::new(open_spawner(&f.r.w, &f.r.path, f.r.aws.clone()));
     sp2.set_fabric(f.api.clone(), fabric_env());
     let (again, _) = kill_cert(sp2.kill(&id, None));
     assert_eq!(again, kd, "a second kill signed another cert");
@@ -410,7 +407,7 @@ fn fabric_refuses() {
         .err()
         .map(|e| format!("{e:#}"))
         .unwrap_or_default();
-    assert!(e.contains(SESSION_REPO), "the fabric image on Fly: {e}");
+    assert!(e.contains("runner: aws or fabric"), "retired empty runner must be refused: {e}");
     // AWS accepts the fabric image (fails later on missing AWS credentials, not on the image check)
     let mut ai = f.fabric_input(CID_A);
     ai.runner = "aws".into();
@@ -468,7 +465,8 @@ fn fabric_refuses() {
         r.err()
     );
     // a spawner without the fabric runner (an older Deployment's env) holds the machine but calls nothing for it
-    let sp2 = open_spawner(&f.r.w, &f.r.path, f.r.fly.clone());
+    let aws_before = f.r.aws.st().ms.len();
+    let sp2 = open_spawner(&f.r.w, &f.r.path, f.r.aws.clone());
     let r = sp2.init(&id);
     assert_eq!(
         reason(&r),
@@ -476,9 +474,10 @@ fn fabric_refuses() {
         "init on a spawner without the runner: {:?}",
         r.err()
     );
-    assert!(
-        f.r.fly.st().ms.is_empty(),
-        "a fabric machine's call reached Fly"
+    assert_eq!(
+        f.r.aws.st().ms.len(),
+        aws_before,
+        "a fabric machine's call reached AWS"
     );
 }
 

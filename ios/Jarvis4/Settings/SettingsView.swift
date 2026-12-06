@@ -28,7 +28,7 @@ struct SettingsView: View {
             .accessibilityIdentifier("open-paired-apps")
         }
         GeminiUsageSection()
-        FlySection()
+        SpendSection()
         Section {
           if let k = model.kernelHealth {
             LabeledContent("Kernel", value: !k.checked ? "Checking…" : k.healthy ? "Healthy" : k.problems.first ?? "Not healthy")
@@ -164,15 +164,14 @@ private struct GeminiUsageSection: View {
   }
 }
 
-/// the spend against the cap, Fly and AWS in one pool (the router's own estimate from what runs, priced at the providers'
-/// published rates; AWS counts the larger of that and its Cost Explorer figure)
-private struct FlySection: View {
+/// the spend against the cap (AWS + fabric, one pool: the router's estimate from what runs, and Cost Explorer's figure)
+private struct SpendSection: View {
   @Environment(AppModel.self) private var model
   var body: some View {
     let b = model.budget
     Section {
       if b.isNull {
-        if let e = model.fly["error"].text { ErrorRow(text: e) } else { Text("No reading yet").foregroundStyle(.secondary) }
+        Text("No reading yet").foregroundStyle(.secondary)
       } else {
         let cap = b["capUsd"].double ?? 0, spent = b["spentUsd"].double ?? 0
         let pct = cap > 0 ? min(100, Int((spent / cap * 100).rounded())) : 0
@@ -185,9 +184,7 @@ private struct FlySection: View {
         LabeledContent("Rate now", value: Fmt.usd(b["ratePerHour"].double ?? 0) + "/h")
         LabeledContent("A month at this rate", value: Fmt.usd(b["perMonth"].double ?? 0))
         LabeledContent("Running machines", value: "\(b["running"].int ?? 0)")
-        let fly = b["fly"], aws = b["aws"]
-        LabeledContent("Fly", value: Fmt.usd(fly["spentUsd"].double ?? spent)).accessibilityIdentifier("budget-fly")
-        LabeledContent("Fly volumes", value: "\(fly["volumes"].int ?? b["volumes"].int ?? 0)")
+        let aws = b["aws"]
         if aws.isNull {
           LabeledContent("AWS", value: "Not counted")
         } else {
@@ -202,9 +199,8 @@ private struct FlySection: View {
           if let e = aws["error"].text { ErrorRow(text: "AWS: \(e)") }
         }
       }
-      LabeledContent("Fly app") { Text(model.flyApp ?? "jarvis4-sessions").font(.footnote.monospaced()) }
-    } header: { Text("Spend · Fly + AWS") } footer: {
-      Text("One pool for both. An estimate, not the invoices.")
+    } header: { Text("Spend · AWS") } footer: {
+      Text("An estimate from published prices, not the invoices.")
     }
   }
 }

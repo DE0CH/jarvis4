@@ -156,7 +156,8 @@ private struct SourceTag: View {
   let source: String
   var body: some View {
     let (t, c): (String, Color) = switch source {
-    case "fly": ("Fly", .purple)
+    case "aws": ("AWS", .purple)
+    case "fabric": ("Fabric", .purple)
     case "router": ("Router", .blue)
     case "supervisor": ("Supervisor", .teal)
     default: (source.isEmpty ? "—" : source, .secondary)

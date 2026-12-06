@@ -11,8 +11,8 @@ use crate::notarizer::Notarizer;
 use crate::notary::Notary;
 use crate::secrets::Secrets;
 use crate::serve::Server;
-use crate::spawner::fly::{Fly, FlyError};
-use crate::spawner::{MachineKeys, RunMachine, Spawner};
+use crate::spawner::aws::{AwsCredentials, AwsError, WgPeer, WireGuard};
+use crate::spawner::{AwsRunner, CreateInput, MachineKeys, RunMachine, Runner, Spawner};
 use crate::{merger, minter, mover, notarizer, notary, secrets, signers, spawner};
 use jarvis_doc::gv::{Signed, ideal_keys};
 use jarvis_doc::perm::{Pair, Set};
@@ -57,7 +57,7 @@ pub struct Kernel {
     pub copies: BTreeMap<String, Copy>,
     /// the copy that serves
     pub active: String,
-    pub fly: Arc<FakeFly>,
+    pub aws: Arc<FakeAws>,
     /// the minter's
     pub github: FakeGitHub,
     pub secrets: Arc<Secrets>,
@@ -183,7 +183,7 @@ impl Kernel {
             url: BTreeMap::new(),
             copies: BTreeMap::new(),
             active: "blue".into(),
-            fly: Arc::new(FakeFly::default()),
+            aws: Arc::new(FakeAws::default()),
             github: FakeGitHub::default(),
             servers: vec![],
             master: Signer::generate(),
@@ -343,10 +343,8 @@ impl Kernel {
                                 Opener::from_scalar(&s.c.agreement.scalar())
                                     .unwrap_or_else(|e| panic!("{e}")),
                                 s.trust.clone(),
-                                self.fly.clone(),
-                                None,
+                                Some(self.aws.clone()),
                                 Some(self.env.clone()),
-                                None,
                             )
                             .unwrap_or_else(|e| panic!("{e:#}"));
                             spawner::register(&s, Arc::new(sp));
@@ -604,11 +602,19 @@ impl Kernel {
 
     /// a spawn from a notarized source cert → the machine id
     pub fn spawn(&self, cert: &Doc, nz: &Doc) -> anyhow::Result<String> {
+        let wg = WireGuard {
+            private_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
+            address: "10.99.1.1".into(),
+            peers: vec![WgPeer {
+                public_key: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".into(),
+                address: "10.99.0.1".into(),
+            }],
+        };
         let d = self.post_role(
             "spawner",
             "/spawn",
-            &json!({"cert": cert, "notarized": nz, "notarizer": self.identity("notarizer"), "region": "lhr",
-                "size": "medium", "diskGb": 10}),
+            &json!({"cert": cert, "notarized": nz, "notarizer": self.identity("notarizer"), "runner": "aws",
+                "region": "eu-west-2", "size": "medium", "diskGb": 10, "wireguard": wg}),
         )?;
         let v: Value = serde_json::from_str(&d.payload)?;
         Ok(v["id"].as_str().unwrap_or_default().to_string())
@@ -675,7 +681,7 @@ impl Kernel {
                 .ok()
         );
         let m = self
-            .fly
+            .aws
             .machine(&id)
             .unwrap_or_else(|| panic!("no machine {id}"));
         (
@@ -792,7 +798,7 @@ impl GitHub for FakeGitHub {
     }
 }
 
-// ---- a fake Fly ---------------------------------------------------------------------------------------------------
+// ---- a fake AWS EC2 runner ----------------------------------------------------------------------------------------
 
 /// one machine, with the key pairs its image made
 #[derive(Clone)]
@@ -800,7 +806,7 @@ pub struct FakeMachine {
     pub id: String,
     pub image: String,
     pub state: String,
-    /// the source its Fly metadata names
+    /// the source its EC2 tag names
     pub source: String,
     pub volume: String,
     pub env: BTreeMap<String, String>,
@@ -809,25 +815,22 @@ pub struct FakeMachine {
 }
 
 #[derive(Default)]
-pub struct FlyState {
+pub struct AwsState {
     n: i64,
     pub machines: BTreeMap<String, FakeMachine>,
-    pub vols: BTreeMap<String, bool>,
     /// new machines stay "starting" until `up`
     pub booting: bool,
-    /// the next this-many creates answer that the volume's host is full (Fly's 412 volume_placement_capacity)
+    /// the next this-many creates answer InsufficientInstanceCapacity
     pub full: usize,
     /// the next this-many creates make the machine but answer an error (a lost answer)
     pub lose: usize,
-    /// volume deletes fail (Fly still holds the volume)
-    pub stuck_volumes: bool,
 }
 
 #[derive(Default)]
-pub struct FakeFly(Mutex<FlyState>);
+pub struct FakeAws(Mutex<AwsState>);
 
-impl FakeFly {
-    pub fn st(&self) -> MutexGuard<'_, FlyState> {
+impl FakeAws {
+    pub fn st(&self) -> MutexGuard<'_, AwsState> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -842,17 +845,12 @@ impl FakeFly {
         self.st().machines.get(id).cloned()
     }
 
-    /// every machine, as Fly's machine list shows them to the router's read-only token
+    /// every machine, as EC2's listing shows them to the router's read-only key
     pub fn list(&self) -> Vec<FakeMachine> {
         self.st().machines.values().cloned().collect()
     }
 
-    /// the volumes Fly still has
-    pub fn volumes(&self) -> Vec<String> {
-        self.st().vols.keys().cloned().collect()
-    }
-
-    /// the machine stopped outside Jarvis (someone ran fly machine stop, or it exited)
+    /// the machine stopped outside Jarvis
     pub fn stop(&self, id: &str) {
         if let Some(m) = self.st().machines.get_mut(id) {
             m.state = "stopped".into();
@@ -860,50 +858,34 @@ impl FakeFly {
     }
 }
 
-impl Fly for FakeFly {
-    fn configure(&self, _: &str) {}
+impl AwsRunner for FakeAws {
+    fn configure(&self, _: AwsCredentials) {}
+}
 
-    fn create_volume(&self, _: &str, _: i64, _: &Value) -> anyhow::Result<String> {
-        let mut g = self.st();
-        g.n += 1;
-        let v = format!("vol_{}", g.n);
-        g.vols.insert(v.clone(), true);
-        Ok(v)
-    }
-
-    fn create(
-        &self,
-        image: &str,
-        _: &str,
-        _: &Value,
-        env: &BTreeMap<String, String>,
-        volume: &str,
-        source: &str,
-    ) -> anyhow::Result<String> {
+impl Runner for FakeAws {
+    fn create(&self, i: &CreateInput) -> anyhow::Result<(String, String)> {
         let mut g = self.st();
         if g.full > 0 {
             g.full -= 1;
-            return Err(FlyError {
-                http: 412,
-                status: "volume_placement_capacity".into(),
-                msg: format!(
-                    "POST /machines: HTTP 412 insufficient resources to create new machine with existing volume {volume}"
-                ),
+            return Err(AwsError {
+                http: 500,
+                code: "InsufficientInstanceCapacity".into(),
+                msg: "insufficient instance capacity".into(),
             }
             .into());
         }
         g.n += 1;
-        let id = format!("{:014x}", g.n);
+        let id = format!("i-{:017x}", g.n);
         let state = if g.booting { "starting" } else { "started" };
         g.machines.insert(
             id.clone(),
             FakeMachine {
                 id: id.clone(),
-                image: image.into(),
+                image: i.image.clone(),
                 state: state.into(),
-                source: source.into(),
-                volume: volume.into(),
-                env: env.clone(),
+                source: i.source.clone(),
+                volume: String::new(),
+                env: i.env.clone(),
                 sig: Arc::new(Signer::generate()),
                 enc: Arc::new(Opener::generate()),
             },
@@ -912,7 +894,7 @@ impl Fly for FakeFly {
             g.lose -= 1;
             return Err(anyhow::anyhow!("connection reset"));
         }
-        Ok(id)
+        Ok((id, String::new()))
     }
 
     fn inspect(&self, id: &str) -> anyhow::Result<RunMachine> {
@@ -950,17 +932,7 @@ impl Fly for FakeFly {
         Ok(())
     }
 
-    fn delete_volume(&self, v: &str) -> anyhow::Result<()> {
-        let mut g = self.st();
-        if g.stuck_volumes {
-            return Err(FlyError {
-                http: 412,
-                status: String::new(),
-                msg: format!("DELETE /volumes/{v}: HTTP 412 volume is attached"),
-            }
-            .into());
-        }
-        g.vols.remove(v);
+    fn delete_volume(&self, _: &str) -> anyhow::Result<()> {
         Ok(())
     }
 }

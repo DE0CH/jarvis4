@@ -595,7 +595,6 @@ pub const CALL_RULES: &[(&str, CallRule)] = &[
     ("GET /api/kernel/root-grant/draft", CallRule::Body),
     ("GET /api/kernel/line-state", CallRule::Body), // the kernel secrets' sealed line state (a Recover's)
     ("GET /api/kernel/spawner/identity", CallRule::Body),
-    ("POST /api/kernel/spawner/fly-token", CallRule::No), // sealed to the spawner by the app's Recover
     ("GET /api/kernel/secrets/{path...}", CallRule::No), // the kernel's secrets, relayed for the app (claim, unlock: the phone's)
     ("POST /api/kernel/secrets/{path...}", CallRule::No),
     ("GET /api/records", CallRule::Body),

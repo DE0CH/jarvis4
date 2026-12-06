@@ -1,4 +1,4 @@
-//! spawn, init, kill and destroy on a fake Fly
+//! spawn, init, kill and destroy on a fake AWS EC2 runner
 
 #[path = "tests_aws.rs"]
 mod aws;
@@ -7,11 +7,11 @@ mod awsserial;
 #[path = "tests_fabric.rs"]
 mod fabric;
 
-use super::fly::{Fly, FlyError};
+use super::aws::{AwsCredentials, AwsError, WgPeer, WireGuard};
 use super::{
-    MachineKeys, REASON_BAD_SNAPSHOT, REASON_CAME_UP, REASON_FLY, REASON_HOST_FULL,
-    REASON_NOT_DESTROYED, REASON_NOT_STARTED, REASON_UNKNOWN, REASON_WRONG_IMAGE, RunMachine,
-    Snapshot, SpawnInput, Spawner,
+    AwsRunner, CreateInput, MachineKeys, REASON_AWS, REASON_BAD_SNAPSHOT, REASON_CAME_UP,
+    REASON_HOST_FULL, REASON_NOT_DESTROYED, REASON_NOT_STARTED, REASON_UNKNOWN, REASON_WRONG_IMAGE,
+    RunMachine, Runner, Snapshot, SpawnInput, Spawner,
 };
 use crate::kt::{World, source, source_content};
 use crate::notarizer::{Input, Notarizer};
@@ -29,35 +29,29 @@ const IMG: &str = "ghcr.io/de0ch/jarvis4-session@sha256:222222222222222222222222
 struct FakeM {
     image: String,
     state: String,
-    volume: String,
     source: String,
     keys: Signer,
     enc: Signer,
 }
 
 #[derive(Default)]
-struct FlyState {
+struct AwsState {
     n: i64,
     ms: BTreeMap<String, FakeM>,
-    vols: BTreeMap<String, bool>,
     /// report this image instead
     swap: String,
     slow_stop: bool,
     /// create makes the machine but answers an error (a lost answer)
     lose: bool,
-    /// create answers that the volume's host is full (412 volume_placement_capacity)
+    /// create answers InsufficientInstanceCapacity
     full: bool,
-    /// delete_volume fails
-    stuck_vols: bool,
-    /// the compute hint of each create_volume
-    guests: Vec<Value>,
 }
 
 #[derive(Default)]
-struct FakeFly(Mutex<FlyState>);
+struct FakeAws(Mutex<AwsState>);
 
-impl FakeFly {
-    fn st(&self) -> std::sync::MutexGuard<'_, FlyState> {
+impl FakeAws {
+    fn st(&self) -> std::sync::MutexGuard<'_, AwsState> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn start(&self, id: &str) {
@@ -74,43 +68,29 @@ impl FakeFly {
     }
 }
 
-impl Fly for FakeFly {
-    fn configure(&self, _: &str) {}
-    fn create_volume(&self, _: &str, _: i64, guest: &Value) -> anyhow::Result<String> {
-        let mut g = self.st();
-        g.guests.push(guest.clone());
-        g.n += 1;
-        let v = format!("vol_{}", g.n);
-        g.vols.insert(v.clone(), true);
-        Ok(v)
-    }
-    fn create(
-        &self,
-        image: &str,
-        _: &str,
-        _: &Value,
-        _: &BTreeMap<String, String>,
-        volume: &str,
-        source: &str,
-    ) -> anyhow::Result<String> {
+impl AwsRunner for FakeAws {
+    fn configure(&self, _: AwsCredentials) {}
+}
+
+impl Runner for FakeAws {
+    fn create(&self, i: &CreateInput) -> anyhow::Result<(String, String)> {
         let mut g = self.st();
         if g.full {
-            return Err(FlyError {
-                http: 412,
-                status: "volume_placement_capacity".into(),
-                msg: format!("POST /machines: HTTP 412 insufficient resources to create new machine with existing volume '{volume}'"),
+            return Err(AwsError {
+                http: 500,
+                code: "InsufficientInstanceCapacity".into(),
+                msg: "insufficient instance capacity".into(),
             }
             .into());
         }
         g.n += 1;
-        let id = format!("{:014x}", g.n);
+        let id = format!("i-{:017x}", g.n);
         g.ms.insert(
             id.clone(),
             FakeM {
-                image: image.into(),
+                image: i.image.clone(),
                 state: "created".into(),
-                volume: volume.into(),
-                source: source.into(),
+                source: i.source.clone(),
                 keys: Signer::generate(),
                 enc: Signer::generate(),
             },
@@ -118,7 +98,7 @@ impl Fly for FakeFly {
         if g.lose {
             return Err(anyhow::anyhow!("connection reset"));
         }
-        Ok(id)
+        Ok((id, String::new()))
     }
     fn inspect(&self, id: &str) -> anyhow::Result<RunMachine> {
         let g = self.st();
@@ -135,13 +115,15 @@ impl Fly for FakeFly {
             } else {
                 g.swap.clone()
             },
-            volume: m.volume.clone(),
+            volume: String::new(),
             source: m.source.clone(),
         })
     }
     fn init(&self, id: &str) -> anyhow::Result<MachineKeys> {
         let g = self.st();
-        let m = g.ms.get(id).ok_or_else(|| anyhow::anyhow!("no machine"))?;
+        let m =
+            g.ms.get(id)
+                .ok_or_else(|| anyhow::anyhow!("no machine {id}"))?;
         Ok(MachineKeys {
             encryption_key: m.enc.public_key(),
             signing_key: m.keys.public_key(),
@@ -159,44 +141,32 @@ impl Fly for FakeFly {
         }
         Ok(())
     }
-    fn delete_volume(&self, v: &str) -> anyhow::Result<()> {
-        let mut g = self.st();
-        if g.stuck_vols {
-            return Err(FlyError {
-                http: 412,
-                status: String::new(),
-                msg: "volume is attached".into(),
-            }
-            .into());
-        }
-        g.vols.remove(v);
+    fn delete_volume(&self, _: &str) -> anyhow::Result<()> {
         Ok(())
     }
 }
 
 struct Rig {
     w: World,
-    fly: Arc<FakeFly>,
+    aws: Arc<FakeAws>,
     sp: Arc<Spawner>,
     nz: Notarizer,
     path: PathBuf,
     _dir: tempfile::TempDir,
 }
 
-fn open_spawner(w: &World, path: &std::path::Path, fly: Arc<FakeFly>) -> Spawner {
+fn open_spawner(w: &World, path: &std::path::Path, aws: Arc<FakeAws>) -> Spawner {
     let c = &w.c["spawner"];
     Spawner::open(
         path,
         Signer::from_scalar(&c.signer.scalar()).unwrap_or_else(|e| panic!("{e}")),
         Opener::from_scalar(&c.agreement.scalar()).unwrap_or_else(|e| panic!("{e}")),
         w.trust.clone(),
-        fly,
-        None,
+        Some(aws),
         Some(BTreeMap::from([(
             "JARVIS2_URL".to_string(),
             "http://router".to_string(),
         )])),
-        None,
     )
     .unwrap_or_else(|e| panic!("{e:#}"))
 }
@@ -204,13 +174,13 @@ fn open_spawner(w: &World, path: &std::path::Path, fly: Arc<FakeFly>) -> Spawner
 fn rig() -> Rig {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-    let fly = Arc::new(FakeFly::default());
+    let aws = Arc::new(FakeAws::default());
     let path = dir.path().join("sp.json");
-    let sp = Arc::new(open_spawner(&w, &path, fly.clone()));
+    let sp = Arc::new(open_spawner(&w, &path, aws.clone()));
     let nz = Notarizer::open(&dir.path().join("nz"), &w.trust).unwrap_or_else(|e| panic!("{e:#}"));
     Rig {
         w,
-        fly,
+        aws,
         sp,
         nz,
         path,
@@ -229,6 +199,17 @@ fn reason<T>(r: &anyhow::Result<T>) -> String {
 
 fn id_of(out: &Value) -> String {
     out["id"].as_str().unwrap_or_default().to_string()
+}
+
+fn test_wg() -> WireGuard {
+    WireGuard {
+        private_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
+        address: "10.99.1.1".into(),
+        peers: vec![WgPeer {
+            public_key: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".into(),
+            address: "10.99.0.1".into(),
+        }],
+    }
 }
 
 impl Rig {
@@ -276,12 +257,12 @@ impl Rig {
             cert: cert.clone(),
             notarized: nz.clone(),
             notarizer: self.w.id("notarizer"),
-            region: "lhr".into(),
+            region: "eu-west-2".into(),
             size: "medium".into(),
             disk_gb: 10,
-            runner: String::new(),
+            runner: "aws".into(),
             fabric: None,
-            wireguard: None,
+            wireguard: Some(test_wg()),
         }
     }
 
@@ -299,7 +280,7 @@ impl Rig {
             "init before start: {:?}",
             r.err()
         );
-        self.fly.start(&id);
+        self.aws.start(&id);
         let d = self.sp.init(&id).unwrap_or_else(|e| panic!("{e:#}"));
         (id, d)
     }
@@ -318,26 +299,26 @@ fn kill_cert(out: anyhow::Result<Value>) -> (Doc, String) {
 }
 
 /// spawn → a cert the notarizer takes; kill with the machine's signed snapshot → a source the notarizer takes,
-/// holding the snapshot; the volume is gone; a second kill answers the same cert, also after a restart
+/// holding the snapshot; a second kill answers the same cert, also after a restart
 #[test]
 fn spawn_and_kill() {
     let r = rig();
     let (id, d) = r.spawn();
     let c = open_cert(&d, &r.spawner_key()).unwrap_or_else(|e| panic!("{e}"));
-    let mkey = r.fly.st().ms[&id].keys.public_key();
+    let mkey = r.aws.st().ms[&id].keys.public_key();
     assert!(
-        c.succ.0 == format!("fly-{id}")
+        c.succ.0 == format!("aws-{id}")
             && c.machine.as_ref().is_some_and(|m| m.signing_key == mkey),
         "{c:?}"
     );
     assert_eq!(
-        r.fly.st().ms[&id].source,
+        r.aws.st().ms[&id].source,
         c.pred.0,
-        "the machine's Fly metadata doesn't name its source"
+        "the machine's source tag doesn't name its source"
     );
     r.notarize(&d);
     let sum = "ef".repeat(32);
-    let ssig = r.fly.st().ms[&id].keys.sign(sum.as_bytes());
+    let ssig = r.aws.st().ms[&id].keys.sign(sum.as_bytes());
     let (kd, left) = kill_cert(r.sp.kill(
         &id,
         Some(&Snapshot {
@@ -348,23 +329,20 @@ fn spawn_and_kill() {
     let kc = open_cert(&kd, &r.spawner_key()).unwrap_or_else(|e| panic!("{e}"));
     let ks = kc.source.clone().unwrap_or_else(|| panic!("no source"));
     assert!(
-        ks.snapshot == sum && ks.image == IMG && kc.pred.0 == format!("fly-{id}"),
+        ks.snapshot == sum && ks.image == IMG && kc.pred.0 == format!("aws-{id}"),
         "{kc:?}"
     );
     r.notarize(&kd);
-    assert!(
-        r.fly.st().vols.is_empty() && left.is_empty(),
-        "volumes left: {left:?}"
-    );
-    let sp2 = open_spawner(&r.w, &r.path, r.fly.clone());
+    assert!(left.is_empty(), "volume left: {left:?}");
+    let sp2 = open_spawner(&r.w, &r.path, r.aws.clone());
     let (again, _) = kill_cert(sp2.kill(&id, None));
     assert_eq!(again, kd, "a second kill signed another cert");
     // the first cert wins: init again answers the cert it signed
     assert_eq!(sp2.init(&id).ok(), Some(d), "init signed a second cert");
 }
 
-/// ✱ a snapshot that isn't signed by the machine's key (another key, not a hash) is refused and the machine untouched;
-/// ✱ none: the source's own snapshot is passed on
+/// a snapshot that isn't signed by the machine's key (another key, not a hash) is refused and the machine untouched;
+/// none: the source's own snapshot is passed on
 #[test]
 fn a_bad_snapshot_is_refused() {
     let r = rig();
@@ -384,7 +362,7 @@ fn a_bad_snapshot_is_refused() {
     ] {
         assert_eq!(reason(&r.sp.kill(&id, Some(&s))), REASON_BAD_SNAPSHOT);
     }
-    assert_eq!(r.fly.state(&id), "started", "the machine was touched");
+    assert_eq!(r.aws.state(&id), "started", "the machine was touched");
     // a machine of a source with a snapshot that signs none passes that snapshot on
     let r2 = rig();
     let mut src = source_content("t");
@@ -404,7 +382,7 @@ fn a_bad_snapshot_is_refused() {
             .spawn(&r2.input(&cert, &nz))
             .unwrap_or_else(|e| panic!("{e:#}")),
     );
-    r2.fly.start(&id2);
+    r2.aws.start(&id2);
     r2.sp.init(&id2).unwrap_or_else(|e| panic!("{e:#}"));
     let (kd2, _) = kill_cert(r2.sp.kill(&id2, None));
     let kc2: Cert = open_cert(&kd2, &r2.spawner_key()).unwrap_or_else(|e| panic!("{e}"));
@@ -415,8 +393,8 @@ fn a_bad_snapshot_is_refused() {
     );
 }
 
-/// ✱ a spawn from a cert that isn't notarized, or not into a source, or with another image, or with no disk; ✱ Fly
-/// running another digest
+/// a spawn from a cert that isn't notarized, or with retired runner, or another image, or with no disk;
+/// runner running another digest
 #[test]
 fn spawn_refuses() {
     let r = rig();
@@ -426,6 +404,14 @@ fn spawn_refuses() {
         r.sp.spawn(&r.input(&other, &nz)).is_err(),
         "spawned from a cert not notarized"
     );
+    for retired in ["", "fly"] {
+        let mut i = r.input(&cert, &nz);
+        i.runner = retired.into();
+        assert!(
+            r.sp.spawn(&i).is_err(),
+            "runner {retired:?} must be refused"
+        );
+    }
     let mut src = source_content("t");
     src.image = format!("docker.io/evil/image@sha256:{}", "3".repeat(64));
     let evil =
@@ -446,15 +432,15 @@ fn spawn_refuses() {
             .spawn(&r.input(&cert, &nz))
             .unwrap_or_else(|e| panic!("{e:#}")),
     );
-    r.fly.start(&id);
-    r.fly.st().swap = format!("ghcr.io/de0ch/jarvis4-session@sha256:{}", "4".repeat(64));
+    r.aws.start(&id);
+    r.aws.st().swap = format!("ghcr.io/de0ch/jarvis4-session@sha256:{}", "4".repeat(64));
     assert_eq!(reason(&r.sp.init(&id)), REASON_WRONG_IMAGE);
-    assert_eq!(reason(&r.sp.init("nosuch")), REASON_UNKNOWN);
+    assert_eq!(reason(&r.sp.init("i-00000000000000000")), REASON_UNKNOWN);
 }
 
-/// a kill waits until Fly says destroyed (409 meanwhile); a machine never up gets a kill record, not a source
+/// a kill waits until the runner says destroyed (409 meanwhile); a machine never up gets a kill record, not a source
 #[test]
-fn kill_waits_for_fly() {
+fn kill_waits_for_runner() {
     let r = rig();
     let (cert, nz) = r.source();
     let id = id_of(
@@ -462,73 +448,39 @@ fn kill_waits_for_fly() {
             .spawn(&r.input(&cert, &nz))
             .unwrap_or_else(|e| panic!("{e:#}")),
     );
-    r.fly.st().slow_stop = true;
+    r.aws.st().slow_stop = true;
     assert_eq!(reason(&r.sp.kill(&id, None)), REASON_NOT_DESTROYED);
-    r.fly.st().slow_stop = false;
+    r.aws.st().slow_stop = false;
     let (d, _) = kill_cert(r.sp.kill(&id, None));
     assert!(d.payload.contains(r#""up":false"#), "{}", d.payload);
 }
 
-/// a volume Fly won't delete yet: the kill still answers its cert and names the volume left; the next kill deletes it
-/// and answers the same cert
-#[test]
-fn a_kill_tries_the_volume_once() {
-    let r = rig();
-    let (id, _) = r.spawn();
-    let vol = r.fly.st().ms[&id].volume.clone();
-    r.fly.st().stuck_vols = true;
-    let (kd, left) = kill_cert(r.sp.kill(&id, None));
-    assert!(
-        left == vol && r.fly.st().vols.contains_key(&vol),
-        "volume left {left:?}"
-    );
-    r.fly.st().stuck_vols = false;
-    let (again, left) = kill_cert(r.sp.kill(&id, None));
-    assert!(
-        again == kd && left.is_empty() && r.fly.st().vols.is_empty(),
-        "second kill: left {left:?}"
-    );
-}
-
-/// a spawn is single calls: ✱ Fly's 412 volume_placement_capacity answers host-full and deletes the volume it made;
-/// ✱ every volume is made with the machine's size as its hint; ✱ a lost create answer leaves the machine, which the
-/// router's destroy takes off Fly with its volume, also after a restart forgot it; ✱ a machine with a cert isn't
-/// destroyed, and nor is one the spawner didn't make
+/// a spawn is single calls: InsufficientInstanceCapacity answers host-full; a lost create answer leaves the machine,
+/// which the router's destroy takes off AWS, also after a restart forgot it; a machine with a cert isn't destroyed,
+/// and nor is one the spawner didn't make
 #[test]
 fn spawn_is_single_calls() {
     let r = rig();
     let (cert, nz) = r.source();
-    r.fly.st().full = true;
+    r.aws.st().full = true;
     let res = r.sp.spawn(&r.input(&cert, &nz));
-    assert!(
-        reason(&res) == REASON_HOST_FULL && r.fly.st().vols.is_empty(),
-        "host full: {:?}",
-        res.err()
-    );
-    r.fly.st().full = false;
+    assert_eq!(reason(&res), REASON_HOST_FULL, "host full: {:?}", res.err());
+    r.aws.st().full = false;
     r.sp.spawn(&r.input(&cert, &nz))
         .unwrap_or_else(|e| panic!("{e:#}"));
-    for g in &r.fly.st().guests {
-        assert!(
-            !g["cpus"].is_null() && !g["memory_mb"].is_null() && !g["cpu_kind"].is_null(),
-            "a volume without the machine's size as its hint: {g}"
-        );
-    }
 
     let r2 = rig();
     let (cert2, nz2) = r2.source();
-    r2.fly.st().lose = true;
-    assert_eq!(reason(&r2.sp.spawn(&r2.input(&cert2, &nz2))), REASON_FLY);
-    r2.fly.st().lose = false;
-    let stray = r2.fly.st().ms.keys().next().cloned().unwrap_or_default();
+    r2.aws.st().lose = true;
+    assert_eq!(reason(&r2.sp.spawn(&r2.input(&cert2, &nz2))), REASON_AWS);
+    r2.aws.st().lose = false;
+    let stray = r2.aws.st().ms.keys().next().cloned().unwrap_or_default();
     let want = peek_cert(&cert2).unwrap_or_else(|e| panic!("{e}")).succ.0;
-    assert_eq!(r2.fly.st().ms[&stray].source, want, "the stray's metadata");
-    let sp2 = open_spawner(&r2.w, &r2.path, r2.fly.clone());
+    assert_eq!(r2.aws.st().ms[&stray].source, want, "the stray's metadata");
+    let sp2 = open_spawner(&r2.w, &r2.path, r2.aws.clone());
     let out = sp2.destroy(&stray).unwrap_or_else(|e| panic!("{e:#}"));
     assert!(
-        out["volumeLeft"] == ""
-            && r2.fly.state(&stray) == "destroyed"
-            && r2.fly.st().vols.is_empty(),
+        out["volumeLeft"] == "" && r2.aws.state(&stray) == "destroyed",
         "destroy: {out}"
     );
     assert!(sp2.init(&stray).is_err(), "a destroyed machine initialised");
@@ -538,24 +490,24 @@ fn spawn_is_single_calls() {
     let (id, _) = r.spawn();
     let res = r.sp.destroy(&id);
     assert!(
-        reason(&res) == REASON_CAME_UP && r.fly.state(&id) == "started",
+        reason(&res) == REASON_CAME_UP && r.aws.state(&id) == "started",
         "{:?}",
         res.err()
     );
-    r.fly.st().ms.insert(
-        "elsewhere".into(),
+    let elsewhere = "i-fffffffffffffffff";
+    r.aws.st().ms.insert(
+        elsewhere.into(),
         FakeM {
             image: String::new(),
             state: "started".into(),
-            volume: String::new(),
             source: String::new(),
             keys: Signer::generate(),
             enc: Signer::generate(),
         },
     );
-    let res = r.sp.destroy("elsewhere");
+    let res = r.sp.destroy(elsewhere);
     assert!(
-        reason(&res) == REASON_UNKNOWN && r.fly.state("elsewhere") == "started",
+        reason(&res) == REASON_UNKNOWN && r.aws.state(elsewhere) == "started",
         "{:?}",
         res.err()
     );

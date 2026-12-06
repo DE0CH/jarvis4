@@ -49,18 +49,16 @@ final class AppModel {
   /// .null while the router runs none
   var coreNext: JSON = .null
   var budget: JSON = .null
-  var fly: JSON = .null
-  var flyApp: String?
   var repos: [RepoEntry] = []
   var loaded = false
   var loadError: String?
 
   // ---- lists loaded on demand ----
   var sizes: [Choice] = []
-  /// the Fly regions a session may run in (GET api/regions, rust/router/src/regions.rs) and the router's default
+  /// the regions a session may run in (GET api/regions, rust/router/src/regions.rs) and the router's default
   var regions: [Choice] = []
   var defaultRegion = ""
-  /// where a session's machines run (GET api/regions `runners`, rust/router/src/awsrunner.rs): aws | fly, and the router's default
+  /// where a session's machines run (GET api/regions `runners`, rust/router/src/awsrunner.rs): fabric | aws, and the router's default
   var runners: [Choice] = []
   var defaultRunner = ""
   var models: [Choice] = []
@@ -73,7 +71,7 @@ final class AppModel {
   var stores = Loaded<StoreView>()
   var openUnlocks: [UnlockRow] = []
   var machines = Loaded<Machine>()
-  /// the whole answer of api/machines: every Fly org and app (rust/router/src/flyorgs.rs)
+  /// the whole answer of api/machines: AWS EC2 instances and Hetzner runners (rust/router/src/machines.rs)
   var machinesDoc: JSON = .null
   var tasks = TasksOverview()
   var tasksLoaded = false
@@ -249,8 +247,6 @@ final class AppModel {
       kernelHealth = k.object == nil ? nil : KernelHealth(checked: k["checked"].bool == true, healthy: k["healthy"].bool == true, problems: k["problems"].strings)
       coreNext = j["core"]["next"]
       budget = j["budget"]
-      fly = j["fly"]
-      flyApp = j["flyApp"].text
       repos = j["repos"].array.map(RepoEntry.init)
       loaded = true
       loadError = nil

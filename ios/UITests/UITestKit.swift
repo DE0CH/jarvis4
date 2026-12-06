@@ -346,7 +346,7 @@ extension JarvisUITestCase {
   /// operations. It opens and is never blank: the router's entries are always there (every session had a boot; the list
   /// follows the end, so the check takes any router entry, not the first one), plus a supervisor line when
   /// `supervisorLine` and a Fly step when `flyStep` (the replica's real machines); then back on the session page
-  func checkLogs(_ sid: String, supervisorLine: Bool, flyStep: Bool, _ what: String) {
+  func checkLogs(_ sid: String, supervisorLine: Bool, _ what: String) {
     guard scrolledTo(el("log-\(sid)")) else { XCTFail("[\(tag)] Log on the session page (\(what))"); return }
     el("log-\(sid)").tap()
     if arrives(el("session-log"), 20, "the session's log (\(what))") {
@@ -374,7 +374,6 @@ extension JarvisUITestCase {
       seen(entry("Router"), 60, "a router entry")
       XCTAssertFalse(el("log-empty").exists, "[\(tag)] the log isn't empty (\(what))")
       if supervisorLine { seen(entry("Supervisor"), 90, "a supervisor line") }
-      if flyStep { seen(entry("Fly"), 60, "a Fly step") }
       // scrolled up (a log longer than the screen): it stays put through a few polls and offers Latest, which goes back
       // to the tail
       if end.exists && end.isHittable { app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast) }

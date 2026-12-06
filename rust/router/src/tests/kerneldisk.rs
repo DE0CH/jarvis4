@@ -13,7 +13,7 @@ fn next(kr: &KRig, sid: &str, last: &mut String, what: &str) -> FakeMachine {
             && s.kernel.as_ref().is_some_and(|k| k.machine_cert.is_some())
     });
     *last = kernel_session(kr, sid).machine_id;
-    kr.k.fly
+    kr.k.aws
         .machine(last)
         .unwrap_or_else(|| panic!("no machine {last}"))
 }
@@ -85,7 +85,7 @@ fn more_disk_on_a_kernel_line_is_the_next_spawns() {
         kernel_session(&kr, &sid).disk_gb
     );
     assert_eq!(
-        kr.k.fly
+        kr.k.aws
             .machine(&m1.id)
             .map(|m| m.state)
             .unwrap_or_default(),
@@ -130,7 +130,7 @@ fn more_disk_on_a_kernel_line_is_the_next_spawns() {
         !core_asked()
             && kr
                 .k
-                .fly
+                .aws
                 .machine(&m2.id)
                 .is_some_and(|m| m.state != "destroyed"),
         "the old core was asked, or the kept machine went"

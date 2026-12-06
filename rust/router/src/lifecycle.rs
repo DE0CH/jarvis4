@@ -25,7 +25,7 @@ use crate::awsread::AwsInstanceView;
 use crate::http::Registrar;
 use crate::router::Router;
 use crate::sessionlog::{LOG_LIFECYCLE, LOG_SUPERVISOR};
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use jarvis_go::GoTime;
 use jarvis_nethttp::write_json;
 use serde::{Deserialize, Serialize};
@@ -88,12 +88,6 @@ pub struct LcRec {
 #[derive(Default)]
 struct RunState {
     op: LcOp,
-    /// Fly events and log lines already kept
-    seen: BTreeSet<String>,
-    /// machine → Fly logs' next_token
-    log_next: BTreeMap<String, String>,
-    /// Fly's logs API refused: events only
-    logs_off: bool,
     /// AWS machine → the state (and reason) its last entry showed
     aws_last: BTreeMap<String, String>,
     /// end is writing its record: the operation is still current until it is written
@@ -116,75 +110,15 @@ impl LcRun {
     }
 }
 
-// ---- Fly, read only ---------------------------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct FlyExitEvent {
-    pub exit_code: i64,
-    pub oom_killed: bool,
-    pub requested_stop: bool,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct FlyEventRequest {
-    pub exit_event: Option<FlyExitEvent>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct FlyEvent {
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub status: String,
-    pub source: String,
-    /// ms
-    pub timestamp: i64,
-    pub request: Option<FlyEventRequest>,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct FlyLogLine {
-    pub id: String,
-    pub timestamp: String,
-    pub message: String,
-    /// app | runner | proxy | …
-    pub provider: String,
-}
-
-/// Fly's logs API said no (not a network error): events only from then on
-#[derive(Debug)]
-pub struct FlyLogsRefused(pub u16);
-
-impl std::fmt::Display for FlyLogsRefused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Fly's logs API: HTTP {}", self.0)
-    }
-}
-
-impl std::error::Error for FlyLogsRefused {}
-
-/// a machine's Fly log lines after a token → them and the next token
-pub type FlyLogsFn = fn(&str, &str) -> Result<(Vec<FlyLogLine>, String)>;
-
-/// Fly and AWS, read only, and how often (tests swap them)
+/// AWS, read only, and how often (tests swap them)
 #[derive(Clone)]
 pub struct LcHooks {
     pub poll_every: Duration,
     pub tail: Duration,
-    pub fly_events: fn(&str) -> Result<Vec<FlyEvent>>,
-    pub fly_logs: FlyLogsFn,
-    /// a read token is there
-    pub fly_on: fn() -> bool,
     /// an instance as EC2 describes it now (None: EC2 doesn't know it)
     pub aws_describe: fn(&str) -> Result<Option<AwsInstanceView>>,
     /// the read key is there
     pub aws_on: fn() -> bool,
-}
-
-fn fly_read_token() -> String {
-    std::env::var("FLY_READ_TOKEN").unwrap_or_default()
 }
 
 impl Default for LcHooks {
@@ -192,9 +126,6 @@ impl Default for LcHooks {
         LcHooks {
             poll_every: Duration::from_secs(2),
             tail: Duration::from_secs(30),
-            fly_events: lc_fly_events,
-            fly_logs: lc_fly_logs,
-            fly_on: || !fly_read_token().is_empty(),
             aws_describe: crate::awsread::aws_describe,
             aws_on: crate::awsread::aws_read_on,
         }
@@ -246,143 +177,6 @@ impl Lifecycle {
 
 pub fn now_text() -> String {
     GoTime::now().rfc3339_nano()
-}
-
-/// the machine's events as Fly lists them now
-pub fn lc_fly_events(machine: &str) -> Result<Vec<FlyEvent>> {
-    let token = fly_read_token();
-    if token.is_empty() {
-        return Err(anyhow!("FLY_READ_TOKEN not set"));
-    }
-    #[derive(Deserialize, Default)]
-    #[serde(default)]
-    struct M {
-        events: Vec<FlyEvent>,
-    }
-    let m: M = crate::flyorgs::fly_get(
-        &token,
-        &format!(
-            "/v1/apps/{}/machines/{}",
-            crate::budget::SESSIONS_APP,
-            jarvis_go::fmt::path_escape(machine)
-        ),
-    )?;
-    Ok(m.events)
-}
-
-/// Fly's logs API (tests point it at a fake)
-pub static FLY_LOGS_BASE: LazyLock<RwLock<String>> =
-    LazyLock::new(|| RwLock::new("https://api.fly.io".into()));
-
-/// the machine's log lines after next ("" = Fly's latest page), and the token for the next call
-pub fn lc_fly_logs(machine: &str, next: &str) -> Result<(Vec<FlyLogLine>, String)> {
-    let mut token = fly_read_token();
-    if token.is_empty() {
-        return Err(anyhow!("FLY_READ_TOKEN not set"));
-    }
-    let mut q = vec![("instance", machine.to_string())];
-    if !next.is_empty() {
-        q.push(("next_token", next.to_string()));
-    }
-    q.sort();
-    let qs: Vec<String> = q
-        .iter()
-        .map(|(k, v)| format!("{k}={}", jarvis_go::fmt::query_escape(v)))
-        .collect();
-    if !token.starts_with("FlyV1 ") && !token.starts_with("Bearer ") {
-        token = format!("Bearer {token}");
-    }
-    let base = FLY_LOGS_BASE
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    let resp = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()?
-        .get(format!(
-            "{base}/api/v1/apps/{}/logs?{}",
-            crate::budget::SESSIONS_APP,
-            qs.join("&")
-        ))
-        .header("Authorization", token)
-        .header("Accept", "application/json")
-        .send()?;
-    let st = resp.status().as_u16();
-    if st != 200 {
-        return Err(FlyLogsRefused(st).into());
-    }
-    #[derive(Deserialize, Default)]
-    #[serde(default)]
-    struct Ev {
-        provider: String,
-    }
-    #[derive(Deserialize, Default)]
-    #[serde(default)]
-    struct Meta {
-        event: Ev,
-    }
-    #[derive(Deserialize, Default)]
-    #[serde(default)]
-    struct Attrs {
-        timestamp: String,
-        message: String,
-        meta: Meta,
-    }
-    #[derive(Deserialize, Default)]
-    #[serde(default)]
-    struct D {
-        id: String,
-        attributes: Attrs,
-    }
-    #[derive(Deserialize, Default)]
-    #[serde(default)]
-    struct NextMeta {
-        next_token: String,
-    }
-    #[derive(Deserialize, Default)]
-    #[serde(default)]
-    struct Out {
-        data: Vec<D>,
-        meta: NextMeta,
-    }
-    let b = crate::util::read_limited(resp, 16 << 20)?;
-    let out: Out = jarvis_go::unmarshal(&b)?;
-    let lines = out
-        .data
-        .into_iter()
-        .map(|d| FlyLogLine {
-            id: d.id,
-            timestamp: d.attributes.timestamp,
-            message: d.attributes.message,
-            provider: d.attributes.meta.event.provider,
-        })
-        .collect();
-    let next = if out.meta.next_token.is_empty() {
-        next.to_string()
-    } else {
-        out.meta.next_token
-    };
-    Ok((lines, next))
-}
-
-pub fn event_text(e: &FlyEvent) -> String {
-    let mut t = e.kind.clone();
-    if !e.status.is_empty() {
-        t += &format!(" → {}", e.status);
-    }
-    if !e.source.is_empty() {
-        t += &format!(" ({})", e.source);
-    }
-    if let Some(x) = e.request.as_ref().and_then(|r| r.exit_event.as_ref()) {
-        t += &format!(", exit code {}", x.exit_code);
-        if x.oom_killed {
-            t += ", killed for memory (OOM)";
-        }
-        if x.requested_stop {
-            t += ", stop requested";
-        }
-    }
-    format!("Fly: machine {t}")
 }
 
 /// "AWS: instance running (public IPv4 …)", "AWS: instance terminated: Client.InstanceInitiatedShutdown: …"
@@ -736,98 +530,20 @@ impl Router {
 
     // ---- polling ---------------------------------------------------------------------------------------------
 
-    /// new Fly events and platform log lines of the operation's machines, each kept once
+    /// new AWS instance state changes of the operation's machines, each kept once
     pub(crate) fn lc_poll_once(self: &Arc<Self>, run: &Arc<LcRun>) {
         let hooks = self.lc.hooks();
-        let (machines, started, mut logs_off) = {
+        let (machines, started) = {
             let g = run.lock();
-            (g.op.machines.clone(), parse_at(&g.op.started), g.logs_off)
+            (g.op.machines.clone(), parse_at(&g.op.started))
         };
-        let from = started.add(-LC_LEAD);
-        let h = LcHandle::new(Some(self.clone()), run.clone(), false);
         let session = run.lock().op.session.clone();
         let runner = self.runner_of_session(&session);
+        if runner != "aws" || !(hooks.aws_on)() {
+            return;
+        }
         for m in &machines {
-            match runner.as_str() {
-                "aws" => {
-                    if (hooks.aws_on)() {
-                        self.lc_poll_aws(run, m, started, &hooks);
-                    }
-                    continue;
-                }
-                "fly" => {}
-                // the fabric: no machine on Fly, the router's own steps and the supervisor's lines are its log
-                _ => continue,
-            }
-            if !(hooks.fly_on)() {
-                continue;
-            }
-            if let Ok(mut evs) = (hooks.fly_events)(m) {
-                evs.sort_by_key(|e| e.timestamp);
-                for e in evs {
-                    let at = GoTime::from_unix_nanos(e.timestamp as i128 * 1_000_000);
-                    let k = format!("e|{m}|{}|{}|{}", e.kind, e.status, e.timestamp);
-                    let old = !run.lock().seen.insert(k);
-                    if old || at.before(&from) {
-                        continue;
-                    }
-                    h.add(LcEntry {
-                        at: at.utc().rfc3339_nano(),
-                        source: "fly".into(),
-                        machine: m.clone(),
-                        text: event_text(&e),
-                    });
-                }
-            }
-            if logs_off {
-                continue;
-            }
-            let next = run.lock().log_next.get(m).cloned().unwrap_or_default();
-            let (lines, nt) = match (hooks.fly_logs)(m, &next) {
-                Err(e) => {
-                    if e.downcast_ref::<FlyLogsRefused>().is_some() {
-                        run.lock().logs_off = true;
-                        logs_off = true;
-                        h.note(
-                            "",
-                            &format!("{e:#} for the router's read-only token: Fly's events only"),
-                        );
-                    }
-                    continue;
-                }
-                Ok(x) => x,
-            };
-            run.lock().log_next.insert(m.clone(), nt);
-            for l in lines {
-                if l.provider == "app" {
-                    continue; // the machine's own output: the supervisor pushes its lines itself
-                }
-                let Some(at) = GoTime::parse(&l.timestamp) else {
-                    continue;
-                };
-                if at.before(&from) {
-                    continue;
-                }
-                let k = if l.id.is_empty() {
-                    format!("l|{m}|{}|{}", l.timestamp, l.message)
-                } else {
-                    format!("l|{m}|{}", l.id)
-                };
-                if !run.lock().seen.insert(k) {
-                    continue;
-                }
-                let provider = if l.provider.is_empty() {
-                    "platform"
-                } else {
-                    &l.provider
-                };
-                h.add(LcEntry {
-                    at: at.utc().rfc3339_nano(),
-                    source: "fly".into(),
-                    machine: m.clone(),
-                    text: format!("Fly {provider}: {}", l.message.trim()),
-                });
-            }
+            self.lc_poll_aws(run, m, started, &hooks);
         }
     }
 
@@ -881,11 +597,11 @@ impl Router {
         add(aws_state_at(&v, now), aws_state_text(&v));
     }
 
-    /// Fly and AWS read while the operation runs and for the hooks' tail after; a drain cuts the tail short
+    /// AWS read while the operation runs and for the hooks' tail after; a drain cuts the tail short
     fn lc_poll(self: &Arc<Self>, run: &Arc<LcRun>) {
         let hooks = self.lc.hooks();
-        if !(hooks.fly_on)() && !(hooks.aws_on)() {
-            return; // no read token or key (a test router, a dev box): router and supervisor entries only
+        if !(hooks.aws_on)() {
+            return; // no read key (a test router, a dev box): router and supervisor entries only
         }
         loop {
             let end = Instant::now() + hooks.poll_every;
@@ -1121,23 +837,6 @@ mod tests {
 
     #[test]
     fn texts() {
-        let e = FlyEvent {
-            kind: "exit".into(),
-            status: "stopped".into(),
-            source: "flyd".into(),
-            timestamp: 0,
-            request: Some(FlyEventRequest {
-                exit_event: Some(FlyExitEvent {
-                    exit_code: 137,
-                    oom_killed: true,
-                    requested_stop: false,
-                }),
-            }),
-        };
-        assert_eq!(
-            event_text(&e),
-            "Fly: machine exit → stopped (flyd), exit code 137, killed for memory (OOM)"
-        );
         let v = AwsInstanceView {
             state: "stopping".into(),
             transition: "User initiated (2026-11-04 13:18:40 GMT)".into(),

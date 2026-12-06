@@ -72,7 +72,6 @@ private struct SessionList: View {
           }
         }
       }
-      // a row in the list, not an overlay: the Fly section below would show through it
       if model.loaded && sessions.isEmpty {
         Section {
           ContentUnavailableView {
@@ -82,7 +81,6 @@ private struct SessionList: View {
           }
         }
       }
-      FlyAccountSection()
     }
     .overlay {
       if !model.loaded && model.loadError == nil {
@@ -100,7 +98,7 @@ private struct Banners: View {
     let dead = model.sessions.filter(\.authFailed)
     let b = model.budget
     let trust = model.trustWarning
-    if model.loadError != nil || trust != nil || !dead.isEmpty || b["capped"].bool == true || b["warned"].bool == true || model.fly["error"].text.map({ $0 != "FLY_READ_TOKEN not set" }) == true {
+    if model.loadError != nil || trust != nil || !dead.isEmpty || b["capped"].bool == true || b["warned"].bool == true {
       Section {
         if let e = model.loadError { ErrorRow(text: "Can't reach the router: \(e)", id: "banner-router") }
         if let trust {
@@ -119,9 +117,8 @@ private struct Banners: View {
         if b["capped"].bool == true {
           BudgetBanner(title: "Spend cap reached · sessions paused", spent: b["spentUsd"].double ?? 0, cap: b["capUsd"].double ?? 0, color: .red)
         } else if b["warned"].bool == true {
-          BudgetBanner(title: "Spend near the cap (Fly + AWS)", spent: b["spentUsd"].double ?? 0, cap: b["capUsd"].double ?? 0, color: .orange)
+          BudgetBanner(title: "Spend near the cap (AWS)", spent: b["spentUsd"].double ?? 0, cap: b["capUsd"].double ?? 0, color: .orange)
         }
-        if let e = model.fly["error"].text, e != "FLY_READ_TOKEN not set" { ErrorRow(text: "Fly: \(e)") }
       }
     }
   }
@@ -237,40 +234,7 @@ struct SessionMenu: View {
   }
 }
 
-/// The Fly app's counts (machines, volumes, how many are outside the sessions: 0 says nothing else is there) and
-/// everything that is not one of the sessions above (view only)
-private struct FlyAccountSection: View {
-  @Environment(AppModel.self) private var model
-  var body: some View {
-    let fly = model.fly
-    if !fly.isNull {
-      let other = fly["other"].array
-      Section {
-        if let e = fly["error"].text { ErrorRow(text: e, id: "fly-error") }
-        else {
-          LabeledContent("Machines", value: "\(fly["machines"].int ?? 0)").accessibilityIdentifier("fly-summary")
-          LabeledContent("Volumes", value: "\(fly["volumes"].int ?? 0)")
-          LabeledContent("Outside the sessions", value: "\(other.count)")
-        }
-        ForEach(Array(other.enumerated()), id: \.offset) { _, o in
-          VStack(alignment: .leading, spacing: 2) {
-            HStack {
-              Text(o["name"].text ?? o["id"].string ?? "").font(.headline)
-              Spacer()
-              StatusPill(text: o["state"].text ?? o["kind"].string ?? "", color: o["state"].string == "started" || o["kind"].string == "volume" ? .orange : .secondary)
-            }
-            Text([o["kind"].string ?? "", o["app"].string, o["detail"].text, o["region"].text.map { Fmt.region[$0] ?? $0 }].compactMap { $0 }.joined(separator: " · "))
-              .font(.footnote).foregroundStyle(.secondary)
-          }
-        }
-      } header: {
-        Text("Fly")
-      }
-    }
-  }
-}
-
-/// the Fly spend against the cap: a title and the two amounts
+/// the AWS spend against the cap: a title and the two amounts
 private struct BudgetBanner: View {
   let title: String
   let spent: Double

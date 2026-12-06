@@ -10,12 +10,11 @@
 #   claude             (no keys)                      a cert naming it gets the router's Claude login; made empty, not
 #                      sensitive
 #   tunnel             CF_ACCESS_CLIENT_ID/SECRET     Access service token jarvis2-tunnel, rotated
-#   core               FLY_API_TOKEN              a fresh infra/fly-token.sh
 #   default, identity, infra, money, devices, work, jarvis1   Deyao's own stores by kind: the keys are listed in
 #                      claude-env .claude/skills/jarvis2/stores.txt (values from this session's env)
 #   openrouter         OPENROUTER_API
 #
-# Needs: CLOUDFLARE_API, JARVIS2_FLY_TOKEN, JARVIS2_SETUP_*, HETZNER_S3_*, the env values above, and claude-env's
+# Needs: CLOUDFLARE_API, JARVIS2_SETUP_*, HETZNER_S3_*, the env values above, and claude-env's
 # github-web skill (GITHUB_WEB_DIR, default ~/workspace/claude-env/.claude/skills/github-web; its pat-create-all
 # deletes the same-name token first, so the old PAT is revoked).
 set -euo pipefail
@@ -24,17 +23,17 @@ LAYOUT="${STORES_LAYOUT:-$HOME/workspace/claude-env/.claude/skills/jarvis2/store
 # the values as the supervisor holds them now (a store added after this shell started): re-run with exactly the keys
 # this script uses, by name (session-secret; there is no request for all keys)
 if [ -z "${FILL_STORES_KEYS_IN_ENV:-}" ]; then
-  keys="CLOUDFLARE_API JARVIS2_FLY_TOKEN LOBSTER_TOKEN OPENROUTER_API EXA_API JARVIS2_SETUP_KEY JARVIS2_SETUP_ACCESS_ID
+  keys="CLOUDFLARE_API LOBSTER_TOKEN OPENROUTER_API EXA_API JARVIS2_SETUP_KEY JARVIS2_SETUP_ACCESS_ID
     JARVIS2_SETUP_ACCESS_SECRET HETZNER_S3_ENDPOINT HETZNER_S3_REGION HETZNER_S3_ACCESS_KEY HETZNER_S3_SECRET_KEY
     $(grep -v '^#' "$LAYOUT" | cut -s -d' ' -f2- | tr ' ' '\n' | grep -v '=')"
   exec env FILL_STORES_KEYS_IN_ENV=1 session-secret --keys "$(printf '%s\n' $keys | sort -u | paste -sd,)" --exec bash "$0" "$@"
 fi
 D=~/.jarvis2; mkdir -p "$D"; chmod 700 "$D"
 GW="${GITHUB_WEB_DIR:-$HOME/workspace/claude-env/.claude/skills/github-web}"
-for v in CLOUDFLARE_API JARVIS2_FLY_TOKEN LOBSTER_TOKEN OPENROUTER_API EXA_API; do
+for v in CLOUDFLARE_API LOBSTER_TOKEN OPENROUTER_API EXA_API; do
   [ -n "${!v:-}" ] || { echo "missing env $v"; exit 1; }
 done
-trap 'shred -u "$D"/fly.tok "$D"/gh-*.token "$D"/j2tunnel.* 2>/dev/null || true' EXIT
+trap 'shred -u "$D"/gh-*.token "$D"/j2tunnel.* 2>/dev/null || true' EXIT
 
 (cd "$GW" && NODE_PATH="$(npm root -g)" node github_web.js pat-create-all jarvis2-deploy-keys "$D/gh-deploy-keys.token" Administration=write)
 
@@ -76,8 +75,6 @@ sleep 5
 c() { curl -s -o /dev/null -w "%{http_code}" -H "CF-Access-Client-Id: $(cat "$D/$1.id")" -H "CF-Access-Client-Secret: $(cat "$D/$1.secret")" "$2"; }
 [ "$(c j2tunnel https://tunnel.deyaochen.com/__status/x)" = 403 ] || { echo "a rotated Access token doesn't behave"; exit 1; }
 
-bash infra/fly-token.sh "$D/fly.tok"
-
 S="python3 infra/setup.py"
 $S identity | grep -q '^set up' || { echo "the core is empty: Reset in the app first"; exit 1; }
 # not sensitive: created first (a store the core never created is sensitive); a store that exists is kept
@@ -94,6 +91,5 @@ grep -v '^#' "$LAYOUT" | while read -r store keys; do
 done
 $S write openrouter OPENROUTER_API
 $S write tunnel CF_ACCESS_CLIENT_ID=file:$D/j2tunnel.id CF_ACCESS_CLIENT_SECRET=file:$D/j2tunnel.secret
-$S backup-core "$D/fly.tok"
 $S stores
 echo "ok: every store written to the core and backed up; local copies deleted"

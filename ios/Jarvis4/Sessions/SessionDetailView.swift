@@ -349,7 +349,7 @@ private struct LostMachineSection: View {
     } header: {
       Label("Stopped outside Jarvis", systemImage: "bolt.horizontal.circle").foregroundStyle(.red)
     } footer: {
-      Text("Jarvis didn't pause or destroy this machine: it stopped on Fly by itself or someone stopped it there.")
+      Text("Jarvis didn't pause or destroy this machine: it stopped by itself or someone stopped it outside Jarvis.")
     }
     .accessibilityIdentifier("lost-\(m.id)")
   }

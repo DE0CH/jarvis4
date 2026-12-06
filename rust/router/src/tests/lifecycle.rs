@@ -1,15 +1,12 @@
 //! lifecycle_test.go
 use crate::awsread::AwsInstanceView;
-use crate::lifecycle::{
-    FlyEvent, FlyLogLine, FlyLogsRefused, LcEntry, LcOp, LcRec, now_text, parse_at,
-};
+use crate::lifecycle::{LcEntry, LcOp, LcRec, now_text, parse_at};
 use crate::router::Router;
 use crate::sessionlog::{LOG_LIFECYCLE, LOG_SUPERVISOR};
 use crate::supervisorlog::{SUP_LOG_MAX_FILE, SUP_LOG_MAX_LINE, SUP_LOG_MAX_LINES, SupLine};
 use crate::testutil::*;
 use jarvis_go::GoTime;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -226,112 +223,18 @@ fn supervisor_log_cap() {
     );
 }
 
-// ---- Fly, faked: events and logs per machine, as Fly answers them (events repeat on every poll) ---------------
-
-#[derive(Default)]
-struct FakeFly {
-    events: BTreeMap<String, Vec<FlyEvent>>,
-    logs: BTreeMap<String, Vec<FlyLogLine>>,
-    calls: usize,
-    refuse: bool,
-}
-
-static FLY: Mutex<Option<FakeFly>> = Mutex::new(None);
-
-fn fly<R>(f: impl FnOnce(&mut FakeFly) -> R) -> R {
-    let mut g = FLY.lock().unwrap_or_else(|e| e.into_inner());
-    f(g.get_or_insert_with(FakeFly::default))
-}
-
-fn fake_fly_events(m: &str) -> anyhow::Result<Vec<FlyEvent>> {
-    Ok(fly(|f| {
-        f.calls += 1;
-        f.events.get(m).cloned().unwrap_or_default()
-    }))
-}
-
-fn fake_fly_logs(m: &str, next: &str) -> anyhow::Result<(Vec<FlyLogLine>, String)> {
-    fly(|f| {
-        if f.refuse {
-            return Err(FlyLogsRefused(403).into());
-        }
-        let ls = f.logs.get(m).cloned().unwrap_or_default();
-        let i: usize = next.parse().unwrap_or(0);
-        Ok((ls[i.min(ls.len())..].to_vec(), ls.len().to_string()))
-    })
-}
-
-/// the fake Fly on r (its data is global: the caller holds serial())
-fn use_fake_fly(r: &Router) {
-    *FLY.lock().unwrap_or_else(|e| e.into_inner()) = Some(FakeFly::default());
-    let mut h = r.lc.hooks.write().unwrap_or_else(|e| e.into_inner());
-    h.fly_events = fake_fly_events;
-    h.fly_logs = fake_fly_logs;
-    h.fly_on = || true;
-    h.poll_every = Duration::from_millis(20);
-    h.tail = Duration::from_millis(100);
-}
-
-fn ms(t: GoTime) -> i64 {
-    i64::try_from(t.unix_nanos() / 1_000_000).unwrap_or(0)
-}
-
-fn fly_event(m: &str, kind: &str, status: &str, at: GoTime) {
-    fly(|f| {
-        f.events.entry(m.into()).or_default().push(FlyEvent {
-            kind: kind.into(),
-            status: status.into(),
-            source: "flyd".into(),
-            timestamp: ms(at),
-            ..Default::default()
-        })
-    });
-}
-
-fn fly_log(m: &str, provider: &str, msg: &str, at: GoTime) {
-    fly(|f| {
-        let ls = f.logs.entry(m.into()).or_default();
-        let id = ls.len().to_string();
-        ls.push(FlyLogLine {
-            id,
-            timestamp: at.utc().rfc3339_nano(),
-            message: msg.into(),
-            provider: provider.into(),
-        })
-    });
-}
-
-/// a pause is one operation: the router's steps, Fly's events (each once, though Fly repeats them) and its platform
-/// log lines (not the app's stdout), and the supervisor's lines, in time order
+/// a pause is one operation: the router's steps and the supervisor's lines, in time order
 #[test]
 fn pause_records_its_lifecycle_log() {
     let _g = serial();
     let rg = Rig::with(|c| c.no_access = true);
-    use_fake_fly(&rg);
-    rg.lc.hooks.write().unwrap_or_else(|e| e.into_inner()).tail = Duration::from_secs(10); // the tail polls on after the pause
     rg.running_m2(false);
     rg.write_snapshot("m2", &rg.files);
     let m = rg.machine("m2");
-    let now = GoTime::now();
-    fly_event("m2", "exit", "stopped", now);
-    fly_event("m2", "destroy", "destroyed", now.add(TD::milliseconds(10)));
-    fly_log(
-        "m2",
-        "runner",
-        "Machine destroyed",
-        now.add(TD::milliseconds(20)),
-    );
-    fly_log(
-        "m2",
-        "app",
-        "[jarvis] stdout of the machine",
-        now.add(TD::milliseconds(20)),
-    );
     sup_push(&rg, &m, &["supervisor: snapshot committed"]);
     rg.pause("s1").unwrap_or_else(|e| panic!("{e:#}"));
     rg.wait_state("s1", "paused", Duration::from_secs(5))
         .unwrap_or_else(|e| panic!("{e:#}"));
-    wait_for("Fly read three times", || fly(|f| f.calls >= 3));
     let (op, es) = op_entries(&rg, "s1");
     let all = texts(&es);
     assert!(
@@ -345,19 +248,10 @@ fn pause_records_its_lifecycle_log() {
     );
     for want in [
         "router|the machine's final snapshot is already here",
-        "router|asked the core to destroy the machine on Fly",
-        "router|the core confirmed the machine destroyed on Fly",
-        "fly|Fly: machine exit → stopped (flyd)",
-        "fly|Fly: machine destroy → destroyed (flyd)",
-        "fly|Fly runner: Machine destroyed",
         "supervisor|supervisor: snapshot committed",
     ] {
         assert_eq!(all.matches(want).count(), 1, "{want:?} in\n{all}");
     }
-    assert!(
-        !all.contains("stdout of the machine"),
-        "the app's own stdout came in from Fly"
-    );
     for w in es.windows(2) {
         assert!(
             !parse_at(&s_of(&w[1], "at")).before(&parse_at(&s_of(&w[0], "at"))),
@@ -366,60 +260,7 @@ fn pause_records_its_lifecycle_log() {
     }
 }
 
-/// Fly's logs API refusing the read-only token: one note, then events only
-#[test]
-fn fly_logs_refused_falls_back_to_events() {
-    let _g = serial();
-    let t = new_test_router_with(|c| c.no_access = true, None, Default::default());
-    let r = t.r.clone();
-    use_fake_fly(&r);
-    fly(|f| f.refuse = true);
-    add_session(&r, "sA", "started", "mA", false);
-    let h = r.lc_begin("sA", "pause");
-    h.machine("mA");
-    fly_event("mA", "start", "started", GoTime::now());
-    std::thread::sleep(Duration::from_millis(100));
-    h.end("done", "");
-    std::thread::sleep(Duration::from_millis(150));
-    let (_, es) = op_entries(&r, "sA");
-    let all = texts(&es);
-    assert!(
-        all.matches("HTTP 403 for the router's read-only token")
-            .count()
-            == 1
-            && all.matches("start → started").count() == 1,
-        "{all}"
-    );
-}
-
-/// the dedupe: the same Fly event seen on every poll is kept once; an event from before the operation isn't
-#[test]
-fn fly_event_dedupe() {
-    let _g = serial();
-    let t = new_test_router();
-    let r = t.r.clone();
-    use_fake_fly(&r);
-    r.lc.hooks
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .poll_every = Duration::from_secs(3600); // polled by hand
-    add_session(&r, "sA", "started", "mA", false);
-    fly_event("mA", "launch", "created", GoTime::now().add(-TD::hours(1)));
-    let h = r.lc_begin("sA", "boot");
-    h.machine("mA");
-    fly_event("mA", "start", "started", GoTime::now());
-    for _ in 0..3 {
-        r.lc_poll_once(&h.run());
-    }
-    let (_, entries) = r.lc_read("sA");
-    let got = entries.get(&h.op_id()).cloned().unwrap_or_default();
-    assert!(
-        got.len() == 1 && got[0].text.contains("start → started"),
-        "{got:?}"
-    );
-}
-
-/// the merge: router and Fly entries and the supervisor lines of the op's machines in its window, by time
+/// the merge: router and AWS entries and the supervisor lines of the op's machines in its window, by time
 #[test]
 fn lifecycle_merge_order() {
     let t = new_test_router();
@@ -440,7 +281,7 @@ fn lifecycle_merge_order() {
         text: text.into(),
         ..Default::default()
     };
-    let own = vec![e(1, "router", "r1"), e(5, "fly", "f5"), e(3, "fly", "f3")];
+    let own = vec![e(1, "router", "r1"), e(5, "aws", "f5"), e(3, "aws", "f3")];
     let sl = |s: i64, m: &str, text: &str| SupLine {
         at: at(s),
         machine: m.into(),
@@ -643,7 +484,7 @@ fn session_events_one_stream() {
     );
     r.lc_write("sA", entry(2, "router", "", "r2"));
     sup("m1", 3, "s3");
-    r.lc_write("sA", entry(4, "fly", "m1", "f4"));
+    r.lc_write("sA", entry(4, "aws", "m1", "f4"));
 
     let (es, next, v) = events_of(&r, "sA", "", "");
     assert_eq!(keys_texts(&es), "s0 old machine,Pause started,r2,s3,f4");
@@ -659,7 +500,7 @@ fn session_events_one_stream() {
             && s_of(&es[2], "source") == "router"
             && s_of(&es[3], "source") == "supervisor"
             && es[3].get("op").is_none_or(Value::is_null)
-            && s_of(&es[4], "source") == "fly"
+            && s_of(&es[4], "source") == "aws"
             && s_of(&es[4], "machine") == "m1",
         "{es:?}"
     );
@@ -667,8 +508,8 @@ fn session_events_one_stream() {
     // nothing new: nothing
     let (es2, n2, _) = events_of(&r, "sA", &next, "");
     assert!(es2.is_empty() && n2 == next, "{es2:?} {n2}");
-    // later: a Fly event read late (it happened before s3), a supervisor line, and the end
-    r.lc_write("sA", entry(2 /* sorts before s3 */, "fly", "", "f2 late"));
+    // later: an AWS event read late (it happened before s3), a supervisor line, and the end
+    r.lc_write("sA", entry(2 /* sorts before s3 */, "aws", "", "f2 late"));
     sup("m1", 6, "s6");
     op.state = "failed".into();
     op.ended = at(7);
@@ -769,7 +610,6 @@ fn an_operation_ends_once_its_record_is_written() {
 // ---- AWS, faked ------------------------------------------------------------------------------------------------
 
 static AWS_CUR: Mutex<Option<AwsInstanceView>> = Mutex::new(None);
-static AWS_FLY_CALLS: Mutex<usize> = Mutex::new(0);
 
 fn aws_set(v: Option<AwsInstanceView>) {
     *AWS_CUR.lock().unwrap_or_else(|e| e.into_inner()) = v;
@@ -780,30 +620,16 @@ fn fake_aws_describe(m: &str) -> anyhow::Result<Option<AwsInstanceView>> {
     Ok(cur.filter(|c| c.id == m))
 }
 
-fn counted_fly_events(_: &str) -> anyhow::Result<Vec<FlyEvent>> {
-    *AWS_FLY_CALLS.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-    Ok(vec![])
-}
-
-fn counted_fly_logs(_: &str, n: &str) -> anyhow::Result<(Vec<FlyLogLine>, String)> {
-    *AWS_FLY_CALLS.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-    Ok((vec![], n.to_string()))
-}
-
 /// an AWS machine's operation: one entry per change of the instance's state as EC2 describes it (launched, running,
-/// shutting-down and terminated with EC2's reasons, then gone), each once though every poll sees it; nothing of Fly
+/// shutting-down and terminated with EC2's reasons, then gone), each once though every poll sees it
 #[test]
 fn lifecycle_aws_events() {
     let _g = serial();
     let t = new_test_router();
     let r = t.r.clone();
-    *AWS_FLY_CALLS.lock().unwrap_or_else(|e| e.into_inner()) = 0;
     {
         let mut h = r.lc.hooks.write().unwrap_or_else(|e| e.into_inner());
         h.poll_every = Duration::from_secs(3600); // polled by hand
-        h.fly_on = || true;
-        h.fly_events = counted_fly_events;
-        h.fly_logs = counted_fly_logs;
         h.aws_on = || true;
         h.aws_describe = fake_aws_describe;
     }
@@ -873,8 +699,6 @@ fn lifecycle_aws_events() {
         "AWS: EC2 no longer lists instance i-0abc",
     ];
     assert_eq!(got.join("\n"), want.join("\n"));
-    let fc = *AWS_FLY_CALLS.lock().unwrap_or_else(|e| e.into_inner());
-    assert_eq!(fc, 0, "Fly asked about an EC2 instance");
     assert!(
         es.first().is_some_and(|e| parse_at(&e.at) == launched),
         "launched isn't at EC2's launch time"

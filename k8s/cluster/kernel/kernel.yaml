@@ -16,7 +16,7 @@
 # State: the notary's log, the notarizer's sources and the spawner's machines live on each copy's own volumes
 # (Recreate: one writer); mover, merger, the two signers and the minter hold nothing; secrets holds the stores in memory
 # only. Only the router (and kernel-id, GET /identity only) reaches them, and each copy's secrets its own minter; only
-# the spawner (Fly) and the minter (GitHub deploy keys: secrets hands it the token, DECISIONS 232) reach the internet.
+# the spawner (AWS/fabric) and the minter (GitHub deploy keys: secrets hands it the token, DECISIONS 232) reach the internet.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -183,7 +183,7 @@ spec:
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: spawner, color: blue } }
   template:
-    metadata: { labels: { app: kernel, role: spawner, color: blue, egress: "fly" } }
+    metadata: { labels: { app: kernel, role: spawner, color: blue, egress: "spawner" } }
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -192,7 +192,7 @@ spec:
           image: ghcr.io/de0ch/jarvis4-kernel:sha-85af92a7805d@sha256:2f912694f4189e938128faae942c72e22ccf4cc6ff1b9e47da06004722dd75eb
           command: ["/kernel/spawner"]
           ports: [{ containerPort: 8080 }]
-          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }, { name: KERNEL_DATA, value: /data }, { name: KERNEL_MACHINE_URL, value: "http://jarvis4-box._peer.internal:8081,http://jarvis4-gw-b._peer.internal:8081" }, { name: KERNEL_AWS_MACHINE_URL, value: "http://10.99.0.1:8081,http://10.99.0.2:8081" }, { name: KERNEL_FABRIC_HERMIT_URL, value: "http://hermit.jarvis4-fabric.svc.cluster.local" }, { name: KERNEL_FABRIC_MACHINE_URL, value: "http://10.204.1.1:3128" }]
+          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }, { name: KERNEL_DATA, value: /data }, { name: KERNEL_AWS_MACHINE_URL, value: "http://10.99.0.1:8081,http://10.99.0.2:8081" }, { name: KERNEL_FABRIC_HERMIT_URL, value: "http://hermit.jarvis4-fabric.svc.cluster.local" }, { name: KERNEL_FABRIC_MACHINE_URL, value: "http://10.204.1.1:3128" }]
           volumeMounts: [{ name: data, mountPath: /data }]
           readinessProbe: { httpGet: { path: /identity, port: 8080 }, periodSeconds: 5 }
           resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 96Mi } }
@@ -495,7 +495,7 @@ spec:
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: spawner, color: green } }
   template:
-    metadata: { labels: { app: kernel, role: spawner, color: green, egress: "fly" } }
+    metadata: { labels: { app: kernel, role: spawner, color: green, egress: "spawner" } }
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -504,7 +504,7 @@ spec:
           image: ghcr.io/de0ch/jarvis4-kernel:sha-6cc262770129@sha256:8604733e2582e384c2e785ee564d93d360b50e92408bef349891559232d8435d
           command: ["/kernel/spawner"]
           ports: [{ containerPort: 8080 }]
-          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }, { name: KERNEL_DATA, value: /data }, { name: KERNEL_MACHINE_URL, value: "http://jarvis4-box._peer.internal:8081,http://jarvis4-gw-b._peer.internal:8081" }, { name: KERNEL_AWS_MACHINE_URL, value: "http://10.99.0.1:8081,http://10.99.0.2:8081" }, { name: KERNEL_FABRIC_HERMIT_URL, value: "http://hermit.jarvis4-fabric.svc.cluster.local" }, { name: KERNEL_FABRIC_MACHINE_URL, value: "http://10.204.1.1:3128" }]
+          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }, { name: KERNEL_DATA, value: /data }, { name: KERNEL_AWS_MACHINE_URL, value: "http://10.99.0.1:8081,http://10.99.0.2:8081" }, { name: KERNEL_FABRIC_HERMIT_URL, value: "http://hermit.jarvis4-fabric.svc.cluster.local" }, { name: KERNEL_FABRIC_MACHINE_URL, value: "http://10.204.1.1:3128" }]
           volumeMounts: [{ name: data, mountPath: /data }]
           readinessProbe: { httpGet: { path: /identity, port: 8080 }, periodSeconds: 5 }
           resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 96Mi } }
@@ -662,18 +662,16 @@ spec:
       ports: [{ port: 8080 }]
   egress: []
 ---
-# the spawner: Fly's Machines API (api.machines.dev, 443; its machines' keys come through the API's exec too), EC2's
-# (ec2.<region>.amazonaws.com, 443; an AWS machine's keys come through its console) and the EC2 Serial Console
-# (ec2-instance-connect.<region>.amazonaws.com, 443, and serial-console.ec2-instance-connect.<region>.aws, 22: the
-# keys line live; rust/kernel/src/spawner/awsserial.rs). KERNEL_MACHINE_URL and
-# KERNEL_AWS_MACHINE_URL are only what its machines are told (the router on Fly's private network, on the m-gateways'
-# WireGuard). A NetworkPolicy can't
-# name a host, so it is any public address on 443 and 22
+# the spawner: EC2's API (ec2.<region>.amazonaws.com, 443; an AWS machine's keys come through its console), the EC2
+# Serial Console (ec2-instance-connect.<region>.amazonaws.com, 443, and serial-console.ec2-instance-connect.<region>.aws,
+# 22: the keys line live; rust/kernel/src/spawner/awsserial.rs), and the fabric hermit. KERNEL_AWS_MACHINE_URL is only
+# what its AWS machines are told (the router on the m-gateways' WireGuard). A NetworkPolicy can't name a host, so it is
+# any public address on 443 and 22
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: { name: kernel-spawner, namespace: jarvis4-kernel }
 spec:
-  podSelector: { matchLabels: { egress: fly } }
+  podSelector: { matchLabels: { egress: spawner } }
   policyTypes: [Egress]
   egress:
     - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { k8s-app: kube-dns } } }]

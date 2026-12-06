@@ -78,8 +78,6 @@ pub const KERNEL_APPROVAL_KIND: &str = "kernel-source";
 pub const KERNEL_ADD_APPROVAL_KIND: &str = "kernel-add-store";
 
 // the spawner's and the notarizer's reasons (rust/kernel/src/spawner/mod.rs, rust/kernel/src/notarizer.rs)
-pub const REASON_NO_FLY_TOKEN: &str = "no-fly-token";
-pub const REASON_FLY: &str = "fly";
 pub const REASON_NO_AWS_KEY: &str = "no-aws-key";
 pub const REASON_AWS: &str = "aws";
 pub const REASON_HOST_FULL: &str = "host-full";
@@ -186,7 +184,7 @@ pub fn init_waits(err: &anyhow::Error) -> bool {
     };
     match ke.reason.as_str() {
         REASON_NOT_STARTED => !ke.msg.contains(" is destroyed, not started"),
-        REASON_FLY | REASON_AWS => true,
+        REASON_AWS => true,
         _ => false,
     }
 }
@@ -463,24 +461,8 @@ impl Router {
                             "🔴 Jarvis 4 needs you — the kernel's spawner has no AWS key (it restarted), so no AWS session starts. Settings → Kernel → Recover gives it the key again (or the setup session: infra/setup.py kernel-aws-credentials).",
                         );
                     }
-                    if reason == REASON_NO_FLY_TOKEN {
-                        // a restarted spawner: its token comes again with the app's Recover of the kernel, or from the
-                        // setup session
-                        dm_once(
-                            "🔴 Jarvis 4 needs you — the kernel's spawner has no Fly token (it restarted), so no kernel session starts. Settings → Kernel → Recover gives it the token again (or the setup session: infra/setup.py kernel-fly-token).",
-                        );
-                    }
-                    // Fly's host for the volume was full (the spawner deleted that volume: a new spawn is a new volume,
-                    // on another host), Fly failed, or the answer was lost (the machine it made, if any, is found and
-                    // adopted or destroyed). Fly's org machine limit is known, not a hiccup (Deyao, 2026-11-17): said
-                    // at once in its own words, no retries; a wakeup's firing marks its run missed and Run now delivers
-                    // it once a machine is free (schedule.rs)
-                    if crate::flows::fly_machine_limit(&e) {
-                        crate::logf!("[kernel] spawn for {sid}: {e:#}");
-                        return fail(&format!("start: {}", crate::flows::FLY_LIMIT_TEXT));
-                    }
-                    let again = ke.is_none()
-                        || matches!(reason, REASON_HOST_FULL | REASON_FLY | REASON_AWS);
+                    // InsufficientInstanceCapacity, AWS error, or lost answer: retry up to KERNEL_SPAWN_TRIES.
+                    let again = ke.is_none() || matches!(reason, REASON_HOST_FULL | REASON_AWS);
                     if !again || try_ >= KERNEL_SPAWN_TRIES {
                         return fail(&format!("start: {e:#}"));
                     }
@@ -502,7 +484,7 @@ impl Router {
         match runner.as_str() {
             "aws" => op.note(&id, &format!("the spawner launched EC2 instance {id} ({region}); waiting for its keys (the machine writes them to the instance's serial console once the session image runs)")),
             "fabric" => op.note(&id, &format!("the spawner got fabric sandbox {id} from the fabric hermit; waiting for its keys (the machine writes them to the sandbox's console once the session image runs)")),
-            _ => op.note(&id, &format!("the spawner made Fly machine {id}; waiting for its keys")),
+            _ => op.note(&id, &format!("the spawner made machine {id}; waiting for its keys")),
         }
         let pred = peek(&source_cert)
             .map(|sc| self.kernel_pred(&s, &sc))
@@ -647,31 +629,7 @@ impl Router {
             return (String::new(), String::new());
         };
         let mut cands: Vec<(String, String)> = vec![];
-        match crate::machines::list_fly_machines() {
-            Err(e) => crate::logf!(
-                "[kernel] {}: no look on Fly for an earlier spawn's machine ({e:#})",
-                source.0
-            ),
-            Ok(ms) => {
-                for m in ms {
-                    if m.config.metadata.get(SOURCE_META).map(String::as_str)
-                        != Some(source.0.as_str())
-                        || m.state == "destroyed"
-                        || m.state == "destroying"
-                    {
-                        continue;
-                    }
-                    let vol = m
-                        .config
-                        .mounts
-                        .first()
-                        .map(|x| x.volume.clone())
-                        .unwrap_or_default();
-                    cands.push((m.id, vol));
-                }
-            }
-        }
-        // awsrunner.rs: tagged with their source as Fly machines carry it in their metadata
+        // awsrunner.rs: EC2 instances tagged with their source
         match crate::awsrunner::list_aws_machines() {
             Err(e) => crate::logf!(
                 "[kernel] {}: no look on AWS for an earlier spawn's machine ({e:#})",
@@ -1698,32 +1656,8 @@ pub fn register_kernel(reg: &mut Registrar) {
         r.st.do_(|d| d.kernel_root = Some(s.clone()));
         write_json(w, 200, &json!({"ok": true}));
     });
-    // the spawner's Fly token from the app's Recover (the kit opens the core store's backup): sealed to the spawner's
-    // box-vouched key, which the app checks; relayed as is
     reg.app("GET /api/kernel/spawner/identity", |r, w, _| {
         r.kernel_relay(w, "spawner", "GET", "/identity", None, false);
-    });
-    reg.app("POST /api/kernel/spawner/fly-token", |r, w, req| {
-        let b = req.read_body(1 << 16);
-        let parsed = serde_json::from_slice::<Value>(&b);
-        let (Some(k), Ok(body)) = (&r.kernel, parsed) else {
-            return write_json(
-                w,
-                400,
-                &json!({"error": "{sealed}, on a box with a kernel"}),
-            );
-        };
-        match k.call("spawner", "POST", "/fly-token", Some(&body)) {
-            Err(e) => match kernel_error(&e) {
-                Some(ke) => write_json(w, ke.status, &json!({"error": ke.msg})),
-                None => write_err(w, &e),
-            },
-            Ok(b) => {
-                r.kernel_token_dmed.store(false, Ordering::SeqCst);
-                w.set_header("Content-Type", "application/json");
-                w.write(&b);
-            }
-        }
     });
     reg.app("GET /api/kernel/secrets/{path...}", relay_secrets);
     reg.app("POST /api/kernel/secrets/{path...}", relay_secrets);

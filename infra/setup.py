@@ -48,17 +48,12 @@ both). Values never print.
   infra/setup.py kernel-flipped        after a copy flip: k8s/cluster/kernel/active-kernel.txt names the copy that
                                        serves now, its Deployments' release hold goes, the other copy goes to replicas 0
                                        (infra/kernel-pin.py flipped); commit and push
-  infra/setup.py kernel-fly-token FILE the kernel's spawner's Fly token (FILE: infra/fly-token.sh's), sealed to the
-                                       spawner's key as the root key's current roster names it (checked against
-                                       keys/root.pub); again after every spawner restart (and its new roster)
   infra/setup.py kernel-aws-credentials  the spawner's AWS key (IAM user jarvis4-spawner, infra/aws/iam.tf) from
                                        $JARVIS4_SPAWNER_AWS_ACCESS_KEY_ID / $JARVIS4_SPAWNER_AWS_SECRET_ACCESS_KEY,
-                                       sealed to it as kernel-fly-token seals the Fly token; again after every restart
+                                       sealed to the spawner's key as the root key's current roster names it; again after every restart
   infra/setup.py kernel-fabric-credentials  the fabric hermit's tokens for the spawner's fabric runner
                                        (docs/PLAN-fabric.md) from $FABRIC_TOKEN_MAGPIE_SPAWNER / $FABRIC_TOKEN_ADMIN,
-                                       sealed to it as kernel-fly-token seals the Fly token; again after every restart
-  infra/setup.py backup-core FILE      the core's Fly token, FLY_API_TOKEN from FILE (infra/fly-token.sh):
-                                       sent to the core sealed to its key, and backed up as the `core` store
+                                       sealed to the spawner; again after every restart
   infra/setup.py claude-accounts       the router's Claude accounts (no secrets): per account its email, expiry,
                                        refresh state, participants of the refresh protocol, the sessions using it,
                                        and which is the default (rust/router/src/claudeaccounts.rs)
@@ -517,26 +512,8 @@ def main():
         args = [a for a in args if a != "--not-sensitive"]
         backup(args[0], dict(value(a) for a in args[1:]), not plain, set_up()["master"])
         print(f"ok: backup of {args[0]} written (sensitive={not plain}); it comes in at the next Recover")
-    elif cmd == "backup-core":
-        me = set_up()
-        tok = {"FLY_API_TOKEN": open(os.path.expanduser(args[0])).read().strip()}
-        call("POST", "/setup/fly-token", {"sealed": seal_to(me["agreementKey"], json.dumps(tok).encode(), "jarvis2/fly-token")})
-        backup("core", tok, True, me["master"])
-        print("ok: the core has its Fly token, and the core store's backup is written")
-    elif cmd == "kernel-fly-token":
-        # the kernel's spawner (rust/kernel/src/spawner): its identity checked against the root key's roster, the token sealed to it
-        d = call("GET", "/setup/kernel/spawner/identity")
-        ident = json.loads(d["payload"])
-        if not _verify(ident["signingKey"], d["payload"].encode(), d["sig"]):
-            raise SystemExit("the spawner's identity document isn't signed by the spawner")
-        member = roster_members(call("GET", "/setup/kernel/roster").get("current")).get("spawner")
-        if ident.get("role") != "spawner" or member != {k: ident.get(k) for k in ("role", "signingKey", "agreementKey")}:
-            raise SystemExit("the spawner's keys aren't the ones the root key's current roster names (a restart? sign a new roster)")
-        tok = {"FLY_API_TOKEN": open(os.path.expanduser(args[0])).read().strip()}
-        call("POST", "/setup/kernel/spawner/fly-token", {"sealed": seal_to(ident["agreementKey"], json.dumps(tok).encode(), "jarvis2/fly-token")})
-        print("ok: the kernel's spawner has its Fly token (send it again after the spawner restarts)")
     elif cmd == "kernel-aws-credentials":
-        # the same check as kernel-fly-token, then the AWS key sealed to the spawner (rust/kernel/src/spawner/aws.rs)
+        # the spawner's identity checked against the root key's roster, then the AWS key sealed to it (rust/kernel/src/spawner/aws.rs)
         d = call("GET", "/setup/kernel/spawner/identity")
         ident = json.loads(d["payload"])
         if not _verify(ident["signingKey"], d["payload"].encode(), d["sig"]):

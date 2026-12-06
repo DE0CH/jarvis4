@@ -697,10 +697,9 @@ impl Registrar {
                 return;
             }
             let present: Vec<&str> = [
-                "LOBSTER_TOKEN", "STORAGEBOX_HOST", "STORAGEBOX_USER", "STORAGEBOX_PASSWORD", "FLY_READ_TOKEN",
+                "LOBSTER_TOKEN", "STORAGEBOX_HOST", "STORAGEBOX_USER", "STORAGEBOX_PASSWORD",
                 "JARVIS2_TUNNEL_KEY", "GITHUB_READ_TOKEN", "BACKUP_READ_ACCESS_KEY", "BACKUP_READ_SECRET_KEY",
-                "FLY_ORG_READ_TOKENS", "FLY_PERSONAL_READ_TOKEN", "FLY_VOLUME_TOKEN", "BROWSERBASE_API_KEY",
-                "CF_DEVICE_TOKENS_API",
+                "BROWSERBASE_API_KEY", "CF_DEVICE_TOKENS_API",
             ]
             .into_iter()
             .filter(|k| std::env::var(k).is_ok_and(|v| !v.is_empty()))
@@ -711,22 +710,10 @@ impl Registrar {
                 Err(e) => json!({"error": format!("{e:#}")}),
                 Ok((repos, _)) => json!({"total": repos.len(), "private": repos.iter().filter(|x| x.private).count()}),
             };
-            // the Machines view's orgs, as counts only (flyorgs.rs)
-            let own = crate::machines::list_fly_machines().unwrap_or_default();
-            let (orgs, _) = r.fly_orgs_overview(&own, GoTime::now());
-            let fly_orgs: Vec<Value> = orgs
-                .iter()
-                .map(|o| {
-                    let apps: Vec<&str> = o.apps.iter().map(|a| a.app.as_str()).collect();
-                    let machines: usize = o.apps.iter().map(|a| a.machines.len()).sum();
-                    json!({"org": o.org, "via": o.via, "error": o.error, "apps": apps, "machines": machines,
-                        "attention": crate::flyorgs::fly_attention_count(std::slice::from_ref(o))})
-                })
-                .collect();
             write_json(w, 200, &json!({"secrets": present, "sessionImage": r.cfg.session_image, "coreUp": core_up,
-                "version": std::env::var("VERSION").unwrap_or_default(), "githubRepos": gh, "flyOrgs": fly_orgs,
+                "version": std::env::var("VERSION").unwrap_or_default(), "githubRepos": gh,
                 "core": r.next_core_status(), "leads": crate::leaderlease::leads(), "replica": crate::router::router_id(),
-                "process": crate::procstat::process_status(), "volumeSweep": crate::volsweep::volume_sweep_status(),
+                "process": crate::procstat::process_status(),
                 "db": r.db_status()}));
         });
         self.setup_route("GET /setup/services", |r, w, req| r.setup_services(w, req)); // search and the watch runner
@@ -738,9 +725,7 @@ impl Registrar {
             "POST",
             "/stores/mark-sensitive",
         );
-        // the core's Fly token, sealed to the core (after a Reset; a Recover brings it from the backups)
-        self.setup_relay("POST /setup/fly-token", "POST", "/fly-token");
-        // the kernel's spawner: its identity, and the Fly token sealed to it (infra/setup.py kernel-fly-token)
+        // the kernel's spawner: its identity and credentials
         self.setup_route("GET /setup/kernel/spawner/identity", |r, w, _| {
             let Some(k) = &r.kernel else {
                 jarvis_nethttp::write_error(w, 503, "this box runs no kernel");
@@ -754,8 +739,7 @@ impl Registrar {
                 }
             }
         });
-        self.spawner_relay("POST /setup/kernel/spawner/fly-token", "/fly-token");
-        // the spawner's AWS key, sealed to it the same way (infra/setup.py kernel-aws-credentials)
+        // the spawner's AWS key, sealed to it (infra/setup.py kernel-aws-credentials)
         self.spawner_relay(
             "POST /setup/kernel/spawner/aws-credentials",
             "/aws-credentials",

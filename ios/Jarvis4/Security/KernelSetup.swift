@@ -129,11 +129,6 @@ enum KernelSetup {
     }
     return k
   }
-  /// the body of POST /api/kernel/spawner/fly-token: the Fly token sealed to the spawner
-  static func flyToken(_ token: String, to spawner: PublicKeys) throws -> [String: Any] {
-    let e = JSONEncoder(); e.outputFormatting = [.sortedKeys]
-    return ["sealed": try CoreCrypto.seal(try e.encode(["FLY_API_TOKEN": token]), to: spawner.agreementKey, info: "jarvis2/fly-token")]
-  }
   /// the body of POST /api/kernel/secrets/wipe
   static func wipe(secrets: PublicKeys, master: MasterKey) throws -> [String: Any] {
     struct W: Encodable { let kind = "kernel-wipe"; let secrets: String }

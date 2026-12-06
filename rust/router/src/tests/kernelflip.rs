@@ -50,10 +50,11 @@ fn a_kernel_release_flips_without_interruption() {
     use sha2::Digest;
     let mut kr = kernel_rig();
     let sid = start(&kr, "lives through a release");
-    let m1 =
-        kr.k.fly
-            .machine(&kernel_session(&kr, &sid).machine_id)
-            .unwrap_or_else(|| panic!("no machine"));
+    let m1 = kr
+        .k
+        .aws
+        .machine(&kernel_session(&kr, &sid).machine_id)
+        .unwrap_or_else(|| panic!("no machine"));
     let h = kr.machine_handler();
     let (code, body) = kdo(&h, &m1, "POST", "/m/pull-secrets", "{}");
     assert_eq!(code, 200, "{}", String::from_utf8_lossy(&body));
@@ -104,7 +105,7 @@ fn a_kernel_release_flips_without_interruption() {
         serde_json::from_value(boot["grant"].clone()).unwrap_or_else(|e| panic!("{e}"));
     let g = gv::open(&g, &kr.k.trust())
         .unwrap_or_else(|e| panic!("blue's grant under green's roster: {e}"));
-    assert_eq!(g.machine.0, format!("fly-{}", m1.id));
+    assert_eq!(g.machine.0, format!("aws-{}", m1.id));
     let (code, body) = kdo(&h, &m1, "POST", "/m/pull-secrets", "{}");
     assert_eq!(
         code,
@@ -119,7 +120,7 @@ fn a_kernel_release_flips_without_interruption() {
     put_snap(&kr.t.r, &m1.id, &tarball, &m1.sig.sign(sum.as_bytes()));
     pause(&kr, &sid);
     assert_eq!(
-        kr.k.fly
+        kr.k.aws
             .machine(&m1.id)
             .map(|m| m.state)
             .unwrap_or_default(),
@@ -141,10 +142,11 @@ fn a_kernel_release_flips_without_interruption() {
             && s.machine_id != m1.id
             && s.kernel.as_ref().is_some_and(|k| k.machine_cert.is_some())
     });
-    let m2 =
-        kr.k.fly
-            .machine(&kernel_session(&kr, &sid).machine_id)
-            .unwrap_or_else(|| panic!("no machine"));
+    let m2 = kr
+        .k
+        .aws
+        .machine(&kernel_session(&kr, &sid).machine_id)
+        .unwrap_or_else(|| panic!("no machine"));
     let (code, body) = kdo(&h, &m2, "GET", "/m/snapshot", "");
     assert!(
         code == 200 && body == tarball,

@@ -85,7 +85,7 @@ pub fn register_features(reg: &mut Registrar) {
     crate::messages::register_messages(reg); // messages held for Deyao to deliver or deny, his per-kind rules
     crate::vouch::register_vouch(reg); // /m/config, /m/restore-cert, deliveries, the input log
     crate::runners::register_runners(reg); // Hetzner runners, each its session's (before the /m/api/ catch-all)
-    crate::machines::register_machines(reg); // every Fly machine of the app; Destroy for one with no session
+    crate::machines::register_machines(reg); // AWS session instances & Hetzner runners; Destroy for an orphan
     crate::content::register_content(reg); // content stores (Storage Box folders) for the app and the sessions
     crate::devices::register_devices(reg); // pairing Deyao's OpenClaw/Paseo apps, /api/remotes, Start
     crate::supervisorlog::register_supervisor_log(reg); // the machines' supervisor logs
@@ -111,7 +111,7 @@ impl Router {
         go(self, |r| r.lease_loop()); // leases.rs: expire silent holders, wake promoted ones
         go(self, |r| r.watch_loop()); // watches.rs: run due checks on the watch runner, deliver met / given-up ones
         go(self, |r| r.archive_loop()); // archive.rs: restore files tidied
-        go(self, |r| r.budget_loop()); // budget.rs: the Fly budget cap
+        go(self, |r| r.budget_loop()); // budget.rs: the AWS + fabric budget cap
         go(self, |r| r.bb_budget_loop()); // bbbudget.rs: the Browserbase spend DM
         go(self, |r| r.uploads_loop()); // uploads.rs: stale attachments
         go(self, |r| r.inbox_loop()); // inbox.rs: requests and approvals go after 10 min
@@ -120,7 +120,6 @@ impl Router {
         go(self, |r| r.tasks_loop()); // tasks.rs: daily schedules, runs, pausing finished task lines
         go(self, |r| r.input_log_loop()); // vouch.rs: the core's input log onto the volume
         go(self, |r| r.core_change_loop()); // corechange.rs: a new core → the earlier core's paused sessions go
-        go(self, |r| r.vol_sweep_loop()); // volsweep.rs: delete leftover session volumes (DECISIONS 195)
         go(self, |r| r.aws_list_loop()); // awsrunner.rs: the AWS machines, for the gateways' peers
         go(self, |r| r.aws_log_loop()); // awslogs.rs: the AWS machines' log lines to the shipper
         go(self, |r| r.console_loop()); // awslogs.rs: the AWS instances' serial consoles (the leader)

@@ -4,11 +4,12 @@
 //! has, and (Destroy anyway) any kill failure; the core calls that wait inside the running core outlast its own worst
 //! case.
 use crate::archive::{
-    DESTROY_ANYWAY_HINT, FLY_MACHINE_GONE, SNAPSHOT_FROM_EARLIER_CORE, refused_snapshot,
+    DESTROY_ANYWAY_HINT, MACHINE_GONE, SNAPSHOT_FROM_EARLIER_CORE, refused_snapshot,
 };
+use crate::awsrunner::Instance;
 use crate::core::core_call_timeout;
 use crate::flows::{KILL_TRANSIENT_STEP_MS, KILL_TRANSIENT_TRIES};
-use crate::machines::{FlyMachineDetail, orphan_refusal};
+use crate::machines::orphan_refusal;
 use crate::testutil::*;
 use crate::types::Doc;
 use jarvis_go::GoTime;
@@ -187,12 +188,12 @@ struct Gone;
 
 impl Drop for Gone {
     fn drop(&mut self) {
-        *FLY_MACHINE_GONE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *MACHINE_GONE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
 fn gone(f: fn(&str) -> anyhow::Result<bool>) -> Gone {
-    *FLY_MACHINE_GONE.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+    *MACHINE_GONE.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
     Gone
 }
 
@@ -280,11 +281,11 @@ fn kills_keep_failing(vc: &V2Core) {
     kill_errs(vc, &errs);
 }
 
-fn old_detail(id: &str, state: &str) -> FlyMachineDetail {
-    FlyMachineDetail {
+fn old_detail(id: &str, state: &str) -> Instance {
+    Instance {
         id: id.into(),
         state: state.into(),
-        created_at: GoTime::now().add(-time::Duration::hours(1)).utc().rfc3339(),
+        launched: GoTime::now().add(-time::Duration::hours(1)).utc(),
         ..Default::default()
     }
 }

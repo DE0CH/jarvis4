@@ -68,11 +68,6 @@ pub fn call(method: &str, url: &str, body: Option<&Value>) -> Result<(u16, Vec<u
     Ok((st, resp.bytes()?.to_vec()))
 }
 
-/// one call → (status, body), a connection error as status 0 (a router not up yet)
-pub fn call_quiet(method: &str, url: &str) -> (u16, Vec<u8>) {
-    call(method, url, None).unwrap_or((0, vec![]))
-}
-
 /// a 2xx call's JSON answer (null for an empty one)
 pub fn must(method: &str, url: &str, body: Option<&Value>) -> Result<Value> {
     let (st, b) = call(method, url, body)?;
@@ -248,35 +243,24 @@ impl Phone {
         Ok(())
     }
 
-    /// the spawner's runner credentials sealed to it: the fabric's (the fake hermit's tokens) or the Fly token
+    /// the spawner's fabric credentials sealed to it (the fake hermit's tokens)
     pub fn runner_credentials(&self) -> Result<()> {
         let sp = env("E2E_SPAWNER");
         let sd: Doc = serde_json::from_value(must("GET", &format!("{sp}/identity"), None)?)?;
         let sid: Identity = serde_json::from_str(&sd.payload)?;
-        if env("E2E_RUNNER") == "fabric" {
-            step("the spawner's fabric credentials, sealed to it");
-            let cred = jarvis_sig::go_json(&json!({"magpieToken": env("E2E_FABRIC_MAGPIE"),
-                "adminToken": env("E2E_FABRIC_ADMIN"), "admin": "e2e@fabric.invalid", "person": "jarvis4@deyaochen.com"}))?;
-            let cs = seal_to(
-                &sid.agreement_key,
-                cred.as_bytes(),
-                "jarvis4/fabric-credentials",
-            )?;
-            must(
-                "POST",
-                &format!("{sp}/fabric-credentials"),
-                Some(&json!({"sealed": cs})),
-            )?;
-        } else {
-            step("the spawner's Fly token, sealed to it");
-            let tok = jarvis_sig::go_json(&json!({"FLY_API_TOKEN": env("E2E_FLY_TOKEN")}))?;
-            let ts = seal_to(&sid.agreement_key, tok.as_bytes(), "jarvis2/fly-token")?;
-            must(
-                "POST",
-                &format!("{sp}/fly-token"),
-                Some(&json!({"sealed": ts})),
-            )?;
-        }
+        step("the spawner's fabric credentials, sealed to it");
+        let cred = jarvis_sig::go_json(&json!({"magpieToken": env("E2E_FABRIC_MAGPIE"),
+            "adminToken": env("E2E_FABRIC_ADMIN"), "admin": "e2e@fabric.invalid", "person": "jarvis4@deyaochen.com"}))?;
+        let cs = seal_to(
+            &sid.agreement_key,
+            cred.as_bytes(),
+            "jarvis4/fabric-credentials",
+        )?;
+        must(
+            "POST",
+            &format!("{sp}/fabric-credentials"),
+            Some(&json!({"sealed": cs})),
+        )?;
         Ok(())
     }
 

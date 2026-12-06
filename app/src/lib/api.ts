@@ -170,8 +170,7 @@ export type ArchiveInfo = { file: string; bytes?: number; uploadSeconds?: number
 /** a destroyed session (GET api/records): the session's fields plus where its archive is */
 export type Rec = Session & { destroyedAt: string; archive?: ArchiveInfo | null; archiveError?: string; restored?: { sessionId: string; at: string }[]; live?: { oneShot?: boolean } };
 export type Grant = { id: string; session: string; holder: string; kind: "grant" | "rule"; ends: string };
-// the month's spend, Fly and AWS in one pool (rust/router/src/budget.rs, awsbudget.go): the totals, then each provider's part
-export type BudgetFly = { spentUsd: number; ratePerHour: number; perMonth: number; running: number; volumes: number; snapshots: number; snapshotGb: number };
+// the month's spend on AWS (and the fabric's part of it; rust/router/src/budget.rs, awsbudget.rs)
 // owner: what the tag jarvis4_owner resolved to (rust/router/src/awsowner.rs); in `owned` the owner is still at work
 export type BudgetAWSOther = { id: string; region: string; type: string; state: string; name?: string; owner?: string };
 export type BudgetAWS = { spentUsd: number; estimateUsd: number; billedUsd: number; billedAt?: string | null; ratePerHour: number; perMonth: number;
@@ -180,24 +179,17 @@ export type BudgetAWS = { spentUsd: number; estimateUsd: number; billedUsd: numb
   bucketGb?: number; fabric?: BudgetFabric | null };
 // the fabric's part of the AWS estimate (rust/router/src/awsbudget.rs): its hosts, disks, AMI snapshots and image bucket
 export type BudgetFabric = { estimateUsd: number; ratePerHour: number; perMonth: number; hosts: number; region: string };
-export type Budget = { month: string; spentUsd: number; capUsd: number; warnUsd: number; warned: boolean; capped: boolean; cappedAt?: string | null; ratePerHour: number; perMonth: number; running: number; volumes: number; sampledAt?: string | null;
-  fly?: BudgetFly | null; aws?: BudgetAWS | null };
-export type FlyOther = { kind: string; app: string; id: string; name?: string; state?: string; region?: string; created?: string; detail?: string };
-export type FlyView = { apps: number; machines: number; volumes: number; other: FlyOther[]; error?: string | null; checkedAt?: string | null };
-// every Fly machine in jarvis4-sessions (api/machines, rust/router/src/machines.rs): its session or none ("" ), and
-// test = its JARVIS2_URL is a test router's; noDestroy = why Destroy isn't offered ("" = it is)
-// GET /api/machines: `machines` = jarvis4-sessions (sessions, Destroy); `orgs` = every Fly org → app, read-only outside
-// jarvis4-sessions (rust/router/src/flyorgs.rs). `attention`: why a machine stands out (a possible leak), "" = it doesn't.
-export type Machine = { id: string; name: string; state: string; region: string; size: string; guest: string; image: string; created: string; updated: string; sessionId: string; current: boolean; routerUrl: string; test: boolean; noDestroy: string; attention: string; otherSession?: string };
-export type FlyVolumeView = { id: string; name: string; state: string; region: string; sizeGb: number; attachedTo: string; created: string; attention: string };
-export type FlyAppView = { app: string; label: string; own: boolean; status: string; machines: Machine[]; volumes: FlyVolumeView[]; error: string };
-export type FlyOrgView = { org: string; via: string; error: string; checkedAt: string; apps: FlyAppView[] };
+export type Budget = { month: string; spentUsd: number; capUsd: number; warnUsd: number; warned: boolean; capped: boolean; cappedAt?: string | null; ratePerHour: number; perMonth: number; running: number; sampledAt?: string | null;
+  aws?: BudgetAWS | null };
+// every AWS EC2 session instance (api/machines, rust/router/src/machines.rs): its session or none (""),
+// noDestroy = why Destroy isn't offered ("" = it is), attention = why it stands out ("" = it doesn't)
+export type Machine = { id: string; name: string; state: string; region: string; size: string; guest: string; image: string; created: string; updated: string; sessionId: string; current: boolean; routerUrl: string; test: boolean; noDestroy: string; attention: string };
 // a Hetzner runner (rust/router/src/runners.rs): a session's throwaway server in the project "runners". `sessionId` = its
 // owner ("" = none); `attention`: why it stands out (no session, a session gone, a paused one nothing will wake);
 // `deletable`: Delete is offered (only for one that stands out)
 export type Runner = { id: number; name: string; status: string; type: string; guest: string; location: string; ipv6: string; created: string; monthly: string; labels?: Record<string, string>; sessionId: string; sessionState?: string; attention?: string; deletable?: boolean };
 export type RunnersView = { project: string; runners: Runner[]; attention: number; error?: string };
-export type MachinesOverview = { app: string; org: string; machines: Machine[]; orgs: FlyOrgView[]; runners?: RunnersView | null; attention: number; configError: string; checkedAt: string };
+export type MachinesOverview = { machines: Machine[]; runners?: RunnersView | null; attention: number; configError?: string | null; checkedAt: string };
 export type SignedDoc = { payload: string; sig: string };
 export type ApprovalKind = "new-session" | "resume-upgrade" | "add-store" | "kernel-source" | "kernel-add-store";
 export type Approval = {
@@ -240,7 +232,7 @@ export type CoreStatus = { up: boolean; none?: boolean; signingKey?: string; agr
 export type KernelHealth = { checked: boolean; healthy?: boolean; problems?: string[] };
 export type State = {
   sessions: Session[]; approvals: Approval[]; core: CoreStatus; inbox?: InboxItem[]; inboxBatches?: InboxBatch[];
-  budget?: Budget | null; fly?: FlyView | null; flyApp?: string; repos?: RepoEntry[]; leases?: Lease[];
+  budget?: Budget | null; repos?: RepoEntry[]; leases?: Lease[];
   messages?: PendingMessage[]; messageRules?: MessageRule[]; kernel?: KernelHealth;
   loadError?: string | null; // client-side: the last api/state fetch failed
   loaded?: boolean; // client-side: api/state has answered at least once

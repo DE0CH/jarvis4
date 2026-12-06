@@ -1,7 +1,7 @@
-//! The spawner's process (spawner/): its state in KERNEL_DATA (its own volume); KERNEL_MACHINE_URL is the router's
-//! address its Fly machines get (on Fly's private network), KERNEL_AWS_MACHINE_URL its AWS machines' (the m-gateway on
-//! the tailnet), KERNEL_FABRIC_HERMIT_URL and KERNEL_FABRIC_MACHINE_URL the fabric runner's hermit and its machines'.
-use jarvis_kernel::spawner::{Spawner, aws::AwsApi, fabric::FabricApi, fly::FlyApi, register};
+//! The spawner's process (spawner/): its state in KERNEL_DATA (its own volume); KERNEL_AWS_MACHINE_URL is the router's
+//! address its AWS machines get (the m-gateway on WireGuard), KERNEL_FABRIC_HERMIT_URL and KERNEL_FABRIC_MACHINE_URL
+//! the fabric runner's hermit and its machines'.
+use jarvis_kernel::spawner::{Spawner, aws::AwsApi, fabric::FabricApi, register};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -20,9 +20,7 @@ fn main() {
             jarvis_sig::Signer::from_scalar(&s.c.signer.scalar())?,
             jarvis_sig::Opener::from_scalar(&s.c.agreement.scalar())?,
             s.trust.clone(),
-            Arc::new(FlyApi::new()),
             Some(Arc::new(AwsApi::new())),
-            url_env("KERNEL_MACHINE_URL"),
             url_env("KERNEL_AWS_MACHINE_URL"),
         )?);
         let hermit = std::env::var("KERNEL_FABRIC_HERMIT_URL").unwrap_or_default();

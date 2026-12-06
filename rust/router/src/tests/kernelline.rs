@@ -1,13 +1,13 @@
 //! kernelline_test.go: a kernel line through the router and the real kernel (jarvis_kernel::kerneltest, the whole
 //! kernel in-process): the phone signs the source, a machine is spawned and reads its boot documents, pulls its secrets,
 //! adds and drops a store, pauses into a source holding its snapshot, resumes from it, is destroyed and restored.
-use crate::kernelline::{KERNEL_ADD_APPROVAL_KIND, KERNEL_APPROVAL_KIND, SOURCE_META};
-use crate::machines::{FlyMachineDetail, FlyMount, LIST_FLY_MACHINES};
+use crate::awsrunner::{Instance, LIST_AWS_MACHINES};
+use crate::kernelline::{KERNEL_ADD_APPROVAL_KIND, KERNEL_APPROVAL_KIND};
 use crate::roster::RosterCurrent;
 use crate::testutil::*;
 use jarvis_doc::gv::{self, Signed};
 use jarvis_doc::peek_cert;
-use jarvis_kernel::kerneltest::{FakeFly, FakeMachine, Kernel};
+use jarvis_kernel::kerneltest::{FakeAws, FakeMachine, Kernel};
 use jarvis_nethttp::{Req, W};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -15,33 +15,28 @@ use std::sync::{Arc, RwLock};
 
 pub const KERNEL_IMAGE: &str = "ghcr.io/de0ch/jarvis4-session:sha-aaaaaaaaaaaa@sha256:1111111111111111111111111111111111111111111111111111111111111111";
 
-/// the fake Fly the router's read-only token lists (LIST_FLY_MACHINES), with or without the destroyed machines
-static FLY: RwLock<Option<(Arc<FakeFly>, bool)>> = RwLock::new(None);
+/// the fake AWS EC2 listing the router's read-only key reads (LIST_AWS_MACHINES), with or without terminated machines
+static AWS: RwLock<Option<(Arc<FakeAws>, bool)>> = RwLock::new(None);
 
-fn fake_fly_list() -> anyhow::Result<Vec<FlyMachineDetail>> {
-    let Some((f, destroyed)) = FLY.read().unwrap_or_else(|e| e.into_inner()).clone() else {
+fn fake_aws_list() -> anyhow::Result<Vec<Instance>> {
+    let Some((f, destroyed)) = AWS.read().unwrap_or_else(|e| e.into_inner()).clone() else {
         return Ok(vec![]);
     };
     Ok(f.list()
         .into_iter()
         .filter(|m| destroyed || m.state != "destroyed")
-        .map(|m| {
-            let mut d = FlyMachineDetail {
-                id: m.id.clone(),
-                state: m.state.clone(),
-                ..Default::default()
-            };
-            d.config.metadata = BTreeMap::from([(SOURCE_META.to_string(), m.source.clone())]);
-            d.config.mounts = vec![FlyMount {
-                volume: m.volume.clone(),
-            }];
-            d
+        .map(|m| Instance {
+            id: m.id.clone(),
+            region: "eu-west-2".into(),
+            state: m.state.clone(),
+            source: m.source.clone(),
+            ..Default::default()
         })
         .collect())
 }
 
 /// the archive rig with the real kernel beside the fake core, its root grant in, new sessions on it (the test holds
-/// `serial()`: the fake Fly list is process-wide)
+/// `serial()`: the fake AWS list and WG_AWS_GATEWAYS env are process-wide)
 pub struct KRig {
     pub k: Kernel,
     pub rg: Rig,
@@ -57,9 +52,12 @@ impl std::ops::Deref for KRig {
 
 impl Drop for KRig {
     fn drop(&mut self) {
-        // the fake Fly's ids repeat across tests: this test's pulls would make another wait BOOT_GRACE
+        // the fake AWS ids repeat across tests: this test's pulls would make another wait BOOT_GRACE
         crate::vouch::forget_all_pulled();
-        *FLY.write().unwrap_or_else(|e| e.into_inner()) = None;
+        *AWS.write().unwrap_or_else(|e| e.into_inner()) = None;
+        *crate::awsrunner::AWS_GATEWAYS_OVERRIDE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
@@ -70,6 +68,10 @@ pub fn kernel_rig() -> KRig {
 /// the same with the router's config f adjusts
 pub fn kernel_rig_with(f: impl FnOnce(&mut crate::router::Config)) -> KRig {
     let serial = serial();
+    *crate::awsrunner::AWS_GATEWAYS_OVERRIDE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) =
+        Some("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=@10.99.0.1".into());
     let k = Kernel::start(BTreeMap::from([(
         "JARVIS2_URL".to_string(),
         "http://router".to_string(),
@@ -111,8 +113,8 @@ pub fn kernel_rig_with(f: impl FnOnce(&mut crate::router::Config)) -> KRig {
             secrets: None,
         });
     });
-    *FLY.write().unwrap_or_else(|e| e.into_inner()) = Some((k.fly.clone(), true));
-    *LIST_FLY_MACHINES.write().unwrap_or_else(|e| e.into_inner()) = fake_fly_list;
+    *AWS.write().unwrap_or_else(|e| e.into_inner()) = Some((k.aws.clone(), true));
+    *LIST_AWS_MACHINES.write().unwrap_or_else(|e| e.into_inner()) = fake_aws_list;
     KRig {
         k,
         rg,
@@ -198,7 +200,7 @@ pub fn start_line(kr: &KRig, label: &str) -> (String, FakeMachine) {
     let mid = kernel_session(kr, &sid).machine_id;
     (
         sid,
-        kr.k.fly
+        kr.k.aws
             .machine(&mid)
             .unwrap_or_else(|| panic!("no machine {mid}")),
     )
@@ -250,7 +252,7 @@ fn a_kernel_lines_life() {
         !s.machine_id.is_empty() && s.kernel.as_ref().is_some_and(|k| k.machine_cert.is_some())
     });
     let m1 =
-        kr.k.fly
+        kr.k.aws
             .machine(&kernel_session(&kr, &sid).machine_id)
             .unwrap_or_else(|| panic!("no machine"));
     let h = kr.machine_handler();
@@ -261,7 +263,7 @@ fn a_kernel_lines_life() {
         serde_json::from_value(boot["grant"].clone()).unwrap_or_else(|e| panic!("{e}"));
     let g = gv::open(&bg, &kr.k.trust()).unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        g.machine.0 == format!("fly-{}", m1.id) && g.keys.signing_key == m1.sig.public_key(),
+        g.machine.0 == format!("aws-{}", m1.id) && g.keys.signing_key == m1.sig.public_key(),
         "{g:?}"
     );
     let (code, body) = kdo(&h, &m1, "POST", "/m/pull-secrets", "{}");
@@ -310,7 +312,7 @@ fn a_kernel_lines_life() {
         .unwrap_or_else(|e| panic!("{e:#}"));
     let g = grant_of(&kr, &sid);
     assert!(
-        g.pair.allowed.contains("store:extra") && g.machine.0 == format!("fly-{}", m1.id),
+        g.pair.allowed.contains("store:extra") && g.machine.0 == format!("aws-{}", m1.id),
         "{g:?}"
     );
     // downgrade: the identity signer narrows the grant to what is kept
@@ -318,7 +320,7 @@ fn a_kernel_lines_life() {
     assert_eq!(code, 200, "{}", String::from_utf8_lossy(&body));
     let g = grant_of(&kr, &sid);
     assert!(
-        !g.pair.allowed.contains("store:extra") && g.machine.0 == format!("fly-{}", m1.id),
+        !g.pair.allowed.contains("store:extra") && g.machine.0 == format!("aws-{}", m1.id),
         "{g:?}"
     );
     // pause: the machine's signed snapshot is here; the spawner kills it into a source holding its hash
@@ -338,7 +340,7 @@ fn a_kernel_lines_life() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        sc.pred.0 == format!("fly-{}", m1.id)
+        sc.pred.0 == format!("aws-{}", m1.id)
             && sc.source.as_ref().is_some_and(|x| x.snapshot == sum)
             && kl.grant.is_some()
             && s.no_snapshot.is_empty(),
@@ -346,7 +348,7 @@ fn a_kernel_lines_life() {
         s.no_snapshot
     );
     assert_eq!(
-        kr.k.fly
+        kr.k.aws
             .machine(&m1.id)
             .map(|m| m.state)
             .unwrap_or_default(),
@@ -362,7 +364,7 @@ fn a_kernel_lines_life() {
             && s.kernel.as_ref().is_some_and(|k| k.machine_cert.is_some())
     });
     let m2 =
-        kr.k.fly
+        kr.k.aws
             .machine(&kernel_session(&kr, &sid).machine_id)
             .unwrap_or_else(|| panic!("no machine"));
     let (code, body) = kdo(&h, &m2, "GET", "/m/snapshot", "");
@@ -409,7 +411,7 @@ fn a_kernel_lines_life() {
         !s.machine_id.is_empty() && s.kernel.as_ref().is_some_and(|k| k.machine_cert.is_some())
     });
     let m3 =
-        kr.k.fly
+        kr.k.aws
             .machine(&kernel_session(&kr, &nsid).machine_id)
             .unwrap_or_else(|| panic!("no machine"));
     let (code, body) = kdo(&h, &m3, "GET", "/m/snapshot", "");
@@ -468,7 +470,7 @@ fn destroy_after_the_mover_restarted() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     assert_eq!(
-        kr.k.fly
+        kr.k.aws
             .machine(&m1.id)
             .map(|m| m.state)
             .unwrap_or_default(),
@@ -504,15 +506,14 @@ fn wait_machine(kr: &KRig, sid: &str) {
     });
 }
 
-/// the spawner makes single calls and the router retries: ✱ a volume on a host with no room for the machine (Fly's 412
-/// volume_placement_capacity) is deleted by the spawner and the router spawns again, a new volume on another host;
-/// ✱ a create whose answer was lost left a machine the spawner never recorded: the router finds it by its source with
-/// its read-only token, has the spawner destroy it, and spawns again; the line ends with one live machine either way
+/// the spawner makes single calls and the router retries: ✱ InsufficientInstanceCapacity is retried by the router;
+/// ✱ a create whose answer was lost left an instance the spawner never recorded: the router finds it by its source tag
+/// with its read-only AWS key, has the spawner destroy it, and spawns again; the line ends with one live machine either way
 #[test]
 fn a_kernel_spawn_is_retried_by_the_router() {
     let kr = kernel_rig();
     let live = |source: &str| -> Vec<FakeMachine> {
-        kr.k.fly
+        kr.k.aws
             .list()
             .into_iter()
             .filter(|m| m.source == source && m.state != "destroyed")
@@ -525,7 +526,7 @@ fn a_kernel_spawn_is_retried_by_the_router() {
             .map(|o| o.0)
             .unwrap_or_default()
     };
-    kr.k.fly.st().full = 2;
+    kr.k.aws.st().full = 2;
     let sid = kernel_start(&kr, "full hosts");
     wait_machine(&kr, &sid);
     let s = kernel_session(&kr, &sid);
@@ -536,20 +537,8 @@ fn a_kernel_spawn_is_retried_by_the_router() {
         ms.iter().map(|m| &m.id).collect::<Vec<_>>(),
         s.machine_id
     );
-    let vols = kr.k.fly.volumes();
-    assert_eq!(vols.len(), 1, "volumes left by the full hosts: {vols:?}");
-    let st = kr
-        .st
-        .do_(|d| d.started.get(&s.machine_id).cloned())
-        .unwrap_or_default();
-    assert!(
-        st.volume
-            .as_ref()
-            .is_some_and(|v| v.size_gb == crate::disk::DEFAULT_DISK && v.id == vols[0]),
-        "the router's record of the volume: {st:?}"
-    );
 
-    kr.k.fly.st().lose = 1;
+    kr.k.aws.st().lose = 1;
     let sid2 = kernel_start(&kr, "lost answer");
     wait_machine(&kr, &sid2);
     let s2 = kernel_session(&kr, &sid2);
@@ -561,7 +550,7 @@ fn a_kernel_spawn_is_retried_by_the_router() {
         ms.iter().map(|m| &m.id).collect::<Vec<_>>(),
         s2.machine_id
     );
-    let n = kr.k.fly.list().iter().filter(|m| m.source == src2).count();
+    let n = kr.k.aws.list().iter().filter(|m| m.source == src2).count();
     assert_eq!(
         n, 2,
         "machines from the source: the lost one and the line's"
@@ -731,7 +720,7 @@ fn next_machine(kr: &KRig, sid: &str, last: &mut String, what: &str) -> FakeMach
             && s.kernel.as_ref().is_some_and(|k| k.machine_cert.is_some())
     });
     *last = kernel_session(kr, sid).machine_id;
-    kr.k.fly
+    kr.k.aws
         .machine(last)
         .unwrap_or_else(|| panic!("no machine {last}"))
 }
@@ -899,7 +888,7 @@ fn a_resume_after_a_machine_that_never_booted_restores_the_last_snapshot() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        sc.pred.0 == format!("fly-{}", m2.id) && snapshot_of(&sc) == want && !kr.have_snap(&m2.id),
+        sc.pred.0 == format!("aws-{}", m2.id) && snapshot_of(&sc) == want && !kr.have_snap(&m2.id),
         "the source after a machine that never booted: {sc:?}"
     );
     kr.resume(&sid, false).unwrap_or_else(|e| panic!("{e:#}"));
@@ -993,7 +982,7 @@ fn a_booting_kernel_machine_carries_the_snapshot_its_source_names() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        sc.pred.0 == format!("fly-{}", m2.id)
+        sc.pred.0 == format!("aws-{}", m2.id)
             && snapshot_of(&sc) == want
             && ks.no_snapshot.is_empty(),
         "the source after the carry: {sc:?} {:?}",
@@ -1043,7 +1032,7 @@ fn a_restoring_line_whose_first_machine_never_boots_restores_the_archive_again()
     // archived snapshot still, and the archive's copy stays for the next start
     pause_line(&kr, &nsid);
     assert_eq!(
-        kr.k.fly
+        kr.k.aws
             .machine(&m1.id)
             .map(|m| m.state)
             .unwrap_or_default(),
@@ -1060,7 +1049,7 @@ fn a_restoring_line_whose_first_machine_never_boots_restores_the_archive_again()
     )
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        sc.pred.0 == format!("fly-{}", m1.id)
+        sc.pred.0 == format!("aws-{}", m1.id)
             && snapshot_of(&sc) == want
             && ks.no_snapshot.is_empty(),
         "the source after the machine that never booted: {sc:?} {:?}",
@@ -1102,7 +1091,7 @@ fn a_restoring_line_whose_first_machine_never_boots_restores_the_archive_again()
 #[test]
 fn init_waits() {
     use crate::kernel::KernelError;
-    use crate::kernelline::{REASON_AWS, REASON_FLY, REASON_NOT_STARTED};
+    use crate::kernelline::{REASON_AWS, REASON_NOT_STARTED};
     let ke = |reason: &str, msg: &str| -> anyhow::Error {
         KernelError {
             role: "spawner".into(),
@@ -1118,7 +1107,6 @@ fn init_waits() {
             true,
         ),
         (ke(REASON_NOT_STARTED, "fabric init: not yet"), true),
-        (ke(REASON_FLY, "fly inspect: EOF"), true),
         (ke(REASON_AWS, "aws: throttled"), true),
         (
             ke(
@@ -1137,33 +1125,8 @@ fn init_waits() {
     }
 }
 
-// ---- a kernel line running on its first machine (booted, its secrets pulled), the router reading the fake Fly
+// ---- a kernel line running on its first machine (booted, its secrets pulled), the router reading the fake AWS
 // (lostmachine_test.go's lostRig)
-
-fn lost_fly_events(_: &str) -> anyhow::Result<Vec<crate::lifecycle::FlyEvent>> {
-    let t = 1_792_661_400_000; // 2026-10-22 09:30 UTC
-    Ok(vec![
-        crate::lifecycle::FlyEvent {
-            kind: "launch".into(),
-            status: "created".into(),
-            timestamp: t - 1000,
-            ..Default::default()
-        },
-        crate::lifecycle::FlyEvent {
-            kind: "exit".into(),
-            status: "stopped".into(),
-            source: "user".into(),
-            timestamp: t,
-            request: Some(crate::lifecycle::FlyEventRequest {
-                exit_event: Some(Default::default()),
-            }),
-        },
-    ])
-}
-
-fn no_fly_logs(_: &str, _: &str) -> anyhow::Result<(Vec<crate::lifecycle::FlyLogLine>, String)> {
-    Ok((vec![], String::new()))
-}
 
 pub fn lost_rig() -> (KRig, String, FakeMachine) {
     lost_rig_with(|_| {})
@@ -1171,17 +1134,12 @@ pub fn lost_rig() -> (KRig, String, FakeMachine) {
 
 pub fn lost_rig_with(f: impl FnOnce(&mut crate::router::Config)) -> (KRig, String, FakeMachine) {
     let kr = kernel_rig_with(f);
-    // Fly lists a destroyed machine for a while; gone is the harder case
-    *FLY.write().unwrap_or_else(|e| e.into_inner()) = Some((kr.k.fly.clone(), false));
-    {
-        let mut h = kr.lc.hooks.write().unwrap_or_else(|e| e.into_inner());
-        h.fly_events = lost_fly_events;
-        h.fly_logs = no_fly_logs;
-    }
+    // gone is the harder case
+    *AWS.write().unwrap_or_else(|e| e.into_inner()) = Some((kr.k.aws.clone(), false));
     let sid = kernel_start(&kr, "lost one");
     wait_machine(&kr, &sid);
     let m1 =
-        kr.k.fly
+        kr.k.aws
             .machine(&kernel_session(&kr, &sid).machine_id)
             .unwrap_or_else(|| panic!("no machine"));
     let h = kr.machine_handler();
@@ -1199,8 +1157,7 @@ pub fn lost_rig_with(f: impl FnOnce(&mut crate::router::Config)) -> (KRig, Strin
 }
 
 /// ✱ a pause that needs the machine's state (required) with no snapshot signed by the machine's key: the router doesn't
-/// ask for the kill and the machine stays; ✱ a volume Fly won't delete yet: the kill goes through, the router keeps the
-/// volume on the machine's record and kills it again until the spawner answers it gone
+/// ask for the kill and the machine stays
 #[test]
 fn a_kernel_kill_keeps_what_it_must() {
     let (kr, sid, m1) = lost_rig();
@@ -1211,45 +1168,26 @@ fn a_kernel_kill_keeps_what_it_must() {
         .unwrap_or_default();
     assert!(e.contains("kept, not killed"), "{e}");
     assert_eq!(
-        kr.k.fly
+        kr.k.aws
             .machine(&m1.id)
             .map(|m| m.state)
             .unwrap_or_default(),
         "started",
         "the machine was killed"
     );
-    kr.k.fly.st().stuck_volumes = true;
     kr.kernel_kill(&sid, &m1.id, false, false)
         .unwrap_or_else(|e| panic!("{e:#}"));
-    let left = || {
-        kr.st.do_(|d| {
-            d.started
-                .get(&m1.id)
-                .map(|s| s.kernel_volume_left.clone())
-                .unwrap_or_default()
-        })
-    };
-    assert!(
-        kr.k.fly
+    assert_eq!(
+        kr.k.aws
             .machine(&m1.id)
-            .is_some_and(|m| m.state == "destroyed")
-            && left() == m1.volume,
-        "volume left {:?}",
-        left()
-    );
-    kr.kernel_volumes_tick(); // still stuck
-    assert_eq!(left(), m1.volume, "the volume was forgotten");
-    kr.k.fly.st().stuck_volumes = false;
-    kr.kernel_volumes_tick();
-    assert!(
-        left().is_empty() && !kr.k.fly.volumes().contains(&m1.volume),
-        "volume left {:?}, Fly's {:?}",
-        left(),
-        kr.k.fly.volumes()
+            .map(|m| m.state)
+            .unwrap_or_default(),
+        "destroyed",
+        "the machine was not killed"
     );
 }
 
-/// a kernel kill that fails on the way (Fly reset one request) is tried again like a core kill, and gives up after
+/// a kernel kill that fails on the way (reset request) is tried again like a core kill, and gives up after
 /// as many tries
 #[test]
 fn a_kernel_kill_that_fails_on_the_way_is_tried_again() {
@@ -1266,7 +1204,7 @@ fn a_kernel_kill_that_fails_on_the_way_is_tried_again() {
             left == 0
                 && kr
                     .k
-                    .fly
+                    .aws
                     .machine(&m1.id)
                     .is_some_and(|m| m.state == "destroyed"),
             "{left} failures left"
@@ -1286,7 +1224,7 @@ fn a_kernel_kill_that_fails_on_the_way_is_tried_again() {
             left == 0
                 && kr
                     .k
-                    .fly
+                    .aws
                     .machine(&m2.id)
                     .is_some_and(|m| m.state != "destroyed"),
             "{left} failures left"

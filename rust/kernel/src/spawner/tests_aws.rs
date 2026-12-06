@@ -4,7 +4,7 @@
 use super::super::aws::{
     AwsCredentials, WireGuard, ignition, instance_type, sign_v4, user_data_image,
 };
-use super::super::fly::size_guest;
+use super::super::size_mem_gb;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -92,7 +92,7 @@ fn ignition_names_its_image() {
 #[test]
 fn instance_types() {
     for (size, want) in vectors().instances {
-        let (_, _, mem) = size_guest(&size);
+        let mem = size_mem_gb(&size) * 1024;
         assert_eq!(instance_type(mem), want, "{size}");
     }
 }

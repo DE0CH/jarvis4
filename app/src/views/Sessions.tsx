@@ -342,7 +342,7 @@ function DiskAlert({ m, busy }: { m: Session; busy: string | null }) {
 function LostMachineNote({ m }: { m: Session }) {
   const l = m.lost;
   if (!l) return null;
-  const what = ({ stopped: "stopped", suspended: "was suspended", failed: "failed on Fly", gone: "is gone from Fly", released: "was released on the fabric" } as Record<string, string>)[l.flyState] || "was destroyed";
+  const what = ({ stopped: "stopped", suspended: "was suspended", failed: "failed", gone: "is gone", released: "was released on the fabric" } as Record<string, string>)[l.flyState] || "was destroyed";
   return (
     <Callout color="red" variant="surface" mt={2} id={"lost-" + m.id}>
       <CalloutText color="red">{`Stopped outside Jarvis: machine ${l.machine} ${what} ${ago(l.at)}${l.fly ? " (" + l.fly + ")" : ""}. Jarvis didn't pause or destroy it.`}</CalloutText>
@@ -454,7 +454,7 @@ export function Sessions() {
   // task lines show in the Tasks tab
   const list = [...sessions].filter((m) => !isTaskLine(m)).sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")) || a.id.localeCompare(b.id));
   const cool = useCoolAfterShift(list.map((m) => m.id).join("|"));
-  if (!list.length && !approvals.length) return <><InboxNote onOpen={() => setTab("inbox")} /><P size={3} color="gray" align="center" mt={8} mb={8} id="sessions-empty">No sessions.</P><FlyAccountSection /></>;
+  if (!list.length && !approvals.length) return <><InboxNote onOpen={() => setTab("inbox")} /><P size={3} color="gray" align="center" mt={8} mb={8} id="sessions-empty">No sessions.</P></>;
   return (
     <>
       {/* what waits for the phone is in the Inbox tab (views/Inbox.tsx); one line here points there */}
@@ -531,48 +531,6 @@ export function Sessions() {
           })}
         </Cards></Box>;
       })}
-      <FlyAccountSection />
     </>
-  );
-}
-
-// Everything on the Fly app that is not one of the sessions above — view only. The summary line is always
-// there, so "nothing else is running" is something the page SAYS, not an absence.
-export function FlyAccountSection() {
-  const fly = useStore((s) => s.state.fly);
-  if (!fly) return null;
-  const other = fly.other || [];
-  return (
-    <Box id="fly-account" style={{ marginTop: 24 }}>
-      {other.length > 0 && (
-        <>
-          <Heading size={3} mb={1}>Also on Fly</Heading>
-          <Muted>Not sessions; in the sessions' Fly app.</Muted>
-          <Cards mt={12}>
-            {other.map((o) => (
-              <Card key={o.kind + ":" + o.app + ":" + o.id} data={{ flyOther: o.kind }}>
-                <Flex justify="space-between" align="flex-start" gap={2} mb={1}><Heading size={3} style={{ flex: 1 }}>{o.name || o.id}</Heading><Pill kind={o.state === "started" || o.kind === "volume" ? "wait" : "dim"}>{o.state || o.kind}</Pill></Flex>
-                <Rows>
-                  <Row label="Kind">{o.kind}</Row>
-                  <Row label="App">{o.app}</Row>
-                  {!!o.name && <Row label="Id" mono>{o.id}</Row>}
-                  {!!o.detail && <Row label="Detail">{o.detail}</Row>}
-                  {!!o.region && <Row label="Region">{REGION[o.region] || o.region}</Row>}
-                  {!!o.created && <Row label="Created">{ago(o.created)}</Row>}
-                </Rows>
-              </Card>
-            ))}
-          </Cards>
-        </>
-      )}
-      <Lbl>Fly app</Lbl>
-      <Rows id="fly-summary">
-        {fly.error ? <Row label="Not checked" color="red">{fly.error}</Row> : <>
-          <Row label="Machines" id="fly-summary-machines">{String(fly.machines)}</Row>
-          <Row label="Volumes" id="fly-summary-volumes">{String(fly.volumes)}</Row>
-          <Row label="Not sessions" id="fly-summary-other">{String(other.length)}</Row>
-        </>}
-      </Rows>
-    </Box>
   );
 }

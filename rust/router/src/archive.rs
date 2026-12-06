@@ -110,16 +110,16 @@ pub fn refused_snapshot(err: &anyhow::Error) -> bool {
 
 type GoneFn = fn(&str) -> Result<bool>;
 
-/// tests: Fly's answer replaced
-pub static FLY_MACHINE_GONE: Mutex<Option<GoneFn>> = Mutex::new(None);
+/// tests: runner's machine-gone answer replaced
+pub static MACHINE_GONE: Mutex<Option<GoneFn>> = Mutex::new(None);
 
-/// Fly (the router's read token) lists no such live machine. An error when Fly can't be asked.
-pub fn fly_machine_gone(id: &str) -> Result<bool> {
-    if let Some(f) = FLY_MACHINE_GONE.lock().ok().and_then(|g| *g) {
+/// AWS EC2 (the router's read-only key) lists no such live instance. An error when AWS can't be asked.
+pub fn machine_gone(id: &str) -> Result<bool> {
+    if let Some(f) = MACHINE_GONE.lock().ok().and_then(|g| *g) {
         return f(id);
     }
-    let ms = crate::machines::list_fly_machines()?;
-    Ok(!ms.iter().any(|m| m.id == id && m.state != "destroyed"))
+    let ins = crate::awsrunner::list_aws_machines()?;
+    Ok(!ins.iter().any(|m| m.id == id && m.state != "destroyed"))
 }
 
 /// a symlink's target as a path in the snapshot ("" when it points outside it)

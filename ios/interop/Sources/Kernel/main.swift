@@ -209,14 +209,16 @@ for (o, want) in [("fly-0123456789abcd", true), ("aws-i-0123456789abcdef0", true
 check(throwsErr { _ = try KernelChecks.add(first: vectors["addFirst"]!, second: vectors["addSecond"]!, session: "s1", store: "other") }, "…not for another store")
 check(throwsErr { _ = try KernelChecks.add(first: vectors["source"]!, second: vectors["addSecond"]!, session: "s1", store: "extra") }, "…not when the second cert leaves another source")
 
-// ---- the spawner's Fly token, sealed to the keys the root key's roster names ----
+// ---- the spawner's identity against the root key's roster ----
 let spk = try? KernelSetup.component(spDoc, role: "spawner", roster: signedR)
 check(spk != nil, "the spawner's identity is the root key's roster's")
 let foreign = KernelRoster.Roster(copy: "blue", members: [KernelRoster.Member(role: "spawner", signingKey: derived.signingKey, agreementKey: derived.agreementKey)])
 check(throwsErr { _ = try KernelSetup.component(spDoc, role: "spawner", roster: foreign) }, "…not against a roster naming other keys")
 if let spk {
-  let (code, body) = call(spawner, "/fly-token", try! KernelSetup.flyToken("fly-test-token", to: spk))
-  check(code == 200 && String(decoding: body, as: UTF8.self).contains("fly-token-set"), "the spawner opens the Fly token the app sealed to it")
+  let creds = try! JSONSerialization.data(withJSONObject: ["accessKeyId": "AKIATEST", "secretAccessKey": "secret-test"])
+  let sealed = try! CoreCrypto.seal(creds, to: spk.agreementKey, info: "jarvis4/aws-credentials")
+  let (code, body) = call(spawner, "/aws-credentials", ["sealed": sealed])
+  check(code == 200 && String(decoding: body, as: UTF8.self).contains("aws-key-set"), "the spawner opens the AWS credentials the app sealed to it")
 }
 
 // ---- a key a restore removed (rust/router/src/storeversions.rs): its delete marker carries secrets' receipt, which a Recover

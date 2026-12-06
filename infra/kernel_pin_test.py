@@ -74,16 +74,16 @@ edit("rust/kernel/src/spawner/tests.rs", "\n// x\nfn _x() {}\n", "test")
 edit("rust/kernel/src/kerneltest.rs", "\nfn _x() {}\n", "kerneltest")
 edit("rust/kernel/src/kt.rs", "\nfn _x() {}\n", "kt")
 edit("rust/kernel/tests/flow.rs", "\nfn _x() {}\n", "an integration test")
-replace("rust/kernel/src/spawner/fly.rs", "#[cfg(test)]\nmod tests {\n", "#[cfg(test)]\nmod tests {\n    fn _x() {}\n", "fly's test module")
-edit("rust/kernel/src/spawner/fly.rs", "\n// a comment\n", "a comment")
+replace("rust/kernel/src/spawner/aws.rs", "#[cfg(test)]\nmod tests {\n", "#[cfg(test)]\nmod tests {\n    fn _x() {}\n", "aws's test module")
+edit("rust/kernel/src/spawner/aws.rs", "\n// a comment\n", "a comment")
 edit("rust/sig/src/lib.rs", "\n/// a doc comment\n", "a comment in sig")
 c = edit("rust/kernel/Dockerfile", "\n# a comment\n", "dockerfile comment")
 assert plan(c) == (0, [], ""), plan(c)
 
 # 2. a spawner source edit without a release: refused, names the file, moves nothing
-c = edit("rust/kernel/src/spawner/fly.rs", "\nfn _y() {}\n", "spawner change")
+c = edit("rust/kernel/src/spawner/aws.rs", "\nfn _y() {}\n", "spawner change")
 rc, out, err = plan(c)
-assert rc == 1 and out == [] and "rust/kernel/src/spawner/fly.rs" in err and "spawner-blue (spawner" in err and "notary" not in err, (rc, out, err)
+assert rc == 1 and out == [] and "rust/kernel/src/spawner/aws.rs" in err and "spawner-blue (spawner" in err and "notary" not in err, (rc, out, err)
 
 # 3. a malformed trailer doesn't count; Deyao's trailer moves the spawner alone
 git("commit", "-q", "--allow-empty", "-m", "release\n\nKernel-Release: placement retries")

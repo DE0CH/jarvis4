@@ -4,8 +4,8 @@ use crate::fabricrunner::{
     FABRIC_ENV, FABRIC_MACHINE_STATE, FabricLine, HermitKeys, fabric_machine_state,
     parse_hermit_keys, verify_hst,
 };
+use crate::awsrunner::{Instance, LIST_AWS_MACHINES, ListAwsFn};
 use crate::kernelline::kernel_object;
-use crate::machines::{FlyMachineDetail, LIST_FLY_MACHINES};
 use crate::state::Session;
 use crate::testutil::*;
 use jarvis_go::GoTime;
@@ -162,18 +162,12 @@ fn fabric_env_endpoint() {
             ("FABRIC_HERMIT_URL", "http://hermit"),
             ("FABRIC_SESSION_IMAGE", &img),
         ]);
-        let fly = Session {
-            runner: "fly".into(),
-            ..Default::default()
-        };
         let aws = Session {
             runner: "aws".into(),
             ..Default::default()
         };
         assert!(
-            r.source_image(&fabric) == img
-                && r.source_image(&aws) == img
-                && r.source_image(&fly) == r.cfg.session_image,
+            r.source_image(&fabric) == img && r.source_image(&aws) == img,
             "the source image by runner"
         );
         // offered on the New session page with a fabric hermit
@@ -184,7 +178,7 @@ fn fabric_env_endpoint() {
     }
     let _none = fabric_env(&[]);
     assert!(
-        !valid_runner("fabric") && session_runners().len() == 2,
+        !valid_runner("fabric") && session_runners().len() == 1,
         "the fabric offered without a hermit"
     );
 }
@@ -237,23 +231,22 @@ fn fake_state(conversation: &str, machine: &str) -> anyhow::Result<String> {
     Ok(g.0.clone())
 }
 
-fn no_fly() -> anyhow::Result<Vec<FlyMachineDetail>> {
+fn no_aws() -> anyhow::Result<Vec<Instance>> {
     Ok(vec![])
 }
 
-struct LostSeams(crate::machines::ListFn, crate::fabricrunner::MachineStateFn);
+struct LostSeams(ListAwsFn, crate::fabricrunner::MachineStateFn);
 
 impl Drop for LostSeams {
     fn drop(&mut self) {
-        *LIST_FLY_MACHINES.write().unwrap_or_else(|e| e.into_inner()) = self.0;
+        *LIST_AWS_MACHINES.write().unwrap_or_else(|e| e.into_inner()) = self.0;
         *FABRIC_MACHINE_STATE
             .write()
             .unwrap_or_else(|e| e.into_inner()) = self.1;
     }
 }
 
-/// a fabric machine's state is hermit's word, not Fly's: the lost-machine check marked a fabric session lost 30 s
-/// after it booted, its machine being in neither Fly's nor AWS's list (2026-11-18)
+/// a fabric machine's state is hermit's word, not AWS's
 #[test]
 fn the_lost_check_asks_hermit_for_a_fabric_machine() {
     let _g = serial();
@@ -274,8 +267,8 @@ fn the_lost_check_asks_hermit_for_a_fabric_machine() {
     });
     let _seams = LostSeams(
         std::mem::replace(
-            &mut *LIST_FLY_MACHINES.write().unwrap_or_else(|e| e.into_inner()),
-            no_fly,
+            &mut *LIST_AWS_MACHINES.write().unwrap_or_else(|e| e.into_inner()),
+            no_aws,
         ),
         std::mem::replace(
             &mut *FABRIC_MACHINE_STATE
@@ -400,7 +393,6 @@ fn the_runner_is_the_sessions() {
         for (sid, runner, m) in [
             ("sA", "aws", "683dde7ea60478"),
             ("sB", "fabric", "i-0123456789abcdef0"),
-            ("sC", "fly", "x01a1f71ecb6d71d6b5be4c4e404255df"),
         ] {
             d.sessions.insert(
                 sid.into(),
@@ -417,7 +409,6 @@ fn the_runner_is_the_sessions() {
     for (sid, want) in [
         ("sA", "AWS"),
         ("sB", "the fabric"),
-        ("sC", "Fly"),
         ("nope", "its runner"),
     ] {
         assert_eq!(
@@ -450,12 +441,12 @@ fn the_runner_is_the_sessions() {
         v.get("region"),
         v.get("guest")
     );
-    let v = crate::http::session_view(&s("s2", "fly"), &d);
+    let v = crate::http::session_view(&s("s2", "aws"), &d);
     assert!(
-        v.get("runner") == Some(&serde_json::json!("fly"))
+        v.get("runner") == Some(&serde_json::json!("aws"))
             && v.get("region") == Some(&serde_json::json!("lhr"))
             && v.get("guest") == Some(&serde_json::json!(crate::sizes::size_label("small"))),
-        "fly session view: {:?} {:?} {:?}",
+        "aws session view: {:?} {:?} {:?}",
         v.get("runner"),
         v.get("region"),
         v.get("guest")

@@ -66,13 +66,13 @@ function GeminiUsageCard() {
   );
 }
 
-function FlyCard() {
-  const b = useStore((s) => s.state.budget), fly = useStore((s) => s.state.fly), app = useStore((s) => s.state.flyApp);
+function SpendCard() {
+  const b = useStore((s) => s.state.budget);
   const pct = b && b.capUsd ? Math.min(100, Math.round((b.spentUsd / b.capUsd) * 100)) : 0;
   return (
-    <Card data={{ settings: "fly" }}>
-      <Heading size={3} mb={1}>Spend · Fly + AWS</Heading>
-      {!b ? <Rows><Row label="Reading" color={fly?.error ? "red" : undefined}>{fly?.error || "None yet"}</Row></Rows>
+    <Card data={{ settings: "spend" }}>
+      <Heading size={3} mb={1}>Spend · AWS</Heading>
+      {!b ? <Rows><Row label="Reading">None yet</Row></Rows>
         : <>
           <Flex justify="space-between" align="baseline" gap={2} mt={1}>
             <P size={2} weight="medium" style={{ flex: 1 }} id="budget-spent">{usd(b.spentUsd)}</P>
@@ -88,13 +88,6 @@ function FlyCard() {
             <Row label="Running">{String(b.running)}</Row>
             {b.capped && !!b.cappedAt && <Row label="Capped" color="red">{new Date(b.cappedAt).toLocaleString()}</Row>}
             {!!b.sampledAt && <Row label="Sampled">{new Date(b.sampledAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</Row>}
-          </Rows>
-          <Heading size={2} mt={3} mb={1}>Fly</Heading>
-          <Rows id="budget-fly">
-            <Row label="Spent">{usd(b.fly ? b.fly.spentUsd : b.spentUsd)}</Row>
-            {!!b.fly && <Row label="Rate">{usd(b.fly.perMonth) + " / month"}</Row>}
-            <Row label="Running">{String(b.fly ? b.fly.running : b.running)}</Row>
-            <Row label="Volumes">{String(b.fly ? b.fly.volumes : b.volumes)}</Row>
           </Rows>
           <Heading size={2} mt={3} mb={1}>AWS</Heading>
           {!b.aws ? <Rows><Row label="Reading">Not in the budget (the router has no AWS key)</Row></Rows>
@@ -115,11 +108,7 @@ function FlyCard() {
               {!!b.aws.error && <Row label="Error" color="red">{b.aws.error}</Row>}
             </Rows>}
         </>}
-      <Rows mt={2}>
-        <Row label="Fly app">{app || "jarvis4-sessions"}</Row>
-        <Row label="Org">jarvis2-370</Row>
-      </Rows>
-      <Muted mt={2}>Fly and AWS fill one pool. At the cap, every running session on either is paused. Estimates from published prices, not the invoices; AWS counts the larger of the estimate and its own billed figure.</Muted>
+      <Muted mt={2}>At the cap, every running session is paused. Estimates from published prices, not the invoices; AWS counts the larger of the estimate and its own billed figure.</Muted>
     </Card>
   );
 }
@@ -130,7 +119,7 @@ export function Settings() {
     <Cards>
       <GeminiUsageCard />
       <ReposCard />
-      <FlyCard />
+      <SpendCard />
       <PairedAppsCard />
       <Card data={{ settings: "setup" }}>
         <Heading size={3} mb={1}>Jarvis 4</Heading>

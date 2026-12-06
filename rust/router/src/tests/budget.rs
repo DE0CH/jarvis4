@@ -6,15 +6,12 @@ use crate::awsbudget::{
 };
 use crate::awsowner::{GITHUB_RUN, GhRun};
 use crate::budget::{
-    BUDGET_DM, BUDGET_PAUSE, BudgetActions, BudgetState, FlyGuest, FlyMachine, FlyMachineConfig,
-    FlyReader, FlySnapshot, FlyVolume, HOURS_PER_MONTH, MAX_DELTA_H, SpendSample, apply_sample,
-    budget_thresholds, burn_rate, hourly_machine_cost, hourly_snapshot_cost, hourly_volume_cost,
-    live_volumes,
+    BUDGET_DM, BUDGET_PAUSE, BudgetActions, BudgetState, MAX_DELTA_H, SpendSample, apply_sample,
+    budget_thresholds,
 };
 use crate::router::{Busy, Router};
-use crate::sizes::size_guest;
 use crate::state::Session;
-use crate::testutil::{TestServer, add_session, new_test_router, new_test_router_on, serial};
+use crate::testutil::{TestServer, new_test_router, new_test_router_on, serial};
 use anyhow::{Result, anyhow};
 use jarvis_go::GoTime;
 use serde_json::{Map, Value};
@@ -48,63 +45,6 @@ fn mins(n: i64) -> time::Duration {
     time::Duration::minutes(n)
 }
 
-fn guest(kind: &str, cpus: i64, mb: i64) -> FlyGuest {
-    FlyGuest {
-        cpu_kind: kind.into(),
-        cpus,
-        memory_mb: mb,
-    }
-}
-
-fn machine(id: &str, state: &str) -> FlyMachine {
-    FlyMachine {
-        id: id.into(),
-        state: state.into(),
-        config: FlyMachineConfig {
-            guest: Some(guest("shared", 4, 4096)),
-        },
-        ..Default::default()
-    }
-}
-
-fn vol(id: &str, state: &str, gb: i64) -> FlyVolume {
-    FlyVolume {
-        id: id.into(),
-        state: state.into(),
-        size_gb: gb,
-        ..Default::default()
-    }
-}
-
-#[derive(Default)]
-struct FakeFly {
-    ms: Vec<FlyMachine>,
-    vs: Vec<FlyVolume>,
-    err: Option<String>,
-    snaps: Option<BTreeMap<String, Vec<FlySnapshot>>>,
-    asked: Mutex<Vec<String>>,
-}
-
-impl FlyReader for FakeFly {
-    fn machines(&self) -> Result<Vec<FlyMachine>> {
-        match &self.err {
-            Some(e) => Err(anyhow!("{e}")),
-            None => Ok(self.ms.clone()),
-        }
-    }
-    fn volumes(&self) -> Result<Vec<FlyVolume>> {
-        Ok(self.vs.clone())
-    }
-    fn snapshots(&self, v: &str) -> Option<Result<Vec<FlySnapshot>>> {
-        let snaps = self.snaps.as_ref()?;
-        self.asked
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(v.into());
-        Some(Ok(snaps.get(v).cloned().unwrap_or_default()))
-    }
-}
-
 struct FakeAws {
     inv: AwsInventory,
     billed: f64,
@@ -121,9 +61,8 @@ impl AwsCoster for FakeAws {
     }
 }
 
-fn smp(fly: f64, aws: f64, billed: Option<AwsBilled>) -> SpendSample {
+fn smp(aws: f64, billed: Option<AwsBilled>) -> SpendSample {
     SpendSample {
-        fly_rate: fly,
         aws_rate: aws,
         fabric_rate: 0.0,
         billed,
@@ -188,6 +127,7 @@ fn put_session(r: &Router, id: &str, machine: &str, label: &str, state: &str) {
                 machine_id: machine.into(),
                 label: label.into(),
                 state: state.into(),
+                runner: "aws".into(),
                 ..Default::default()
             },
         );
@@ -201,62 +141,9 @@ fn link(r: &Router, machine: &str, sid: &str) {
 }
 
 #[test]
-fn costs() {
-    let small = guest("shared", 2, 2048);
-    assert!((hourly_machine_cost(Some(&small), "lhr") - 0.0211).abs() <= 0.00005);
-    let perf = guest("performance", 2, 4096);
-    assert!((hourly_machine_cost(Some(&perf), "lhr") - 0.1040).abs() <= 0.00005);
-    for (size, per_hour) in [
-        ("large", 0.0844),
-        ("16gb", 0.1601),
-        ("32gb", 0.5674),
-        ("64gb", 0.8701),
-        ("128gb", 1.7402),
-    ] {
-        let (kind, cpus, mb) = size_guest(size);
-        let got = hourly_machine_cost(Some(&guest(kind, cpus, mb)), "lhr");
-        assert!(
-            (got - per_hour).abs() <= 0.00005,
-            "{size}: {got:.4} an hour, Fly says {per_hour:.4}"
-        );
-    }
-    assert!(hourly_machine_cost(None, "lhr") == 0.0 && near(hourly_volume_cost(10), 1.5 / 730.0));
-    let ms = vec![
-        FlyMachine {
-            state: "started".into(),
-            config: FlyMachineConfig {
-                guest: Some(small.clone()),
-            },
-            ..Default::default()
-        },
-        FlyMachine {
-            state: "stopped".into(),
-            config: FlyMachineConfig { guest: Some(perf) },
-            ..Default::default()
-        },
-    ];
-    let vs = vec![
-        vol("", "created", 10),
-        vol("", "destroyed", 99),
-        vol("", "pending_destroy", 10),
-        vol("", "destroying", 10),
-    ];
-    let b = burn_rate(&ms, &vs);
-    assert!(
-        b.running == 1
-            && b.volumes == 1
-            && near(
-                b.rate_per_hour,
-                hourly_machine_cost(Some(&small), "") + hourly_volume_cost(10)
-            ),
-        "{b:?}"
-    );
-}
-
-#[test]
 fn apply_sample_steps() {
     let t0 = at(2026, 10, 9, 0, 0);
-    let (s, a, _) = apply_sample(None, t0, &smp(1.0, 0.0, None), 30.0, 25.0);
+    let (s, a, _) = apply_sample(None, t0, &smp(1.0, None), 30.0, 25.0);
     assert!(
         s.spent_usd == 0.0 && a == BudgetActions::default() && s.month == "2026-10",
         "{s:?}"
@@ -265,35 +152,37 @@ fn apply_sample_steps() {
     let (mut s, _, dh) = apply_sample(
         Some(&s),
         t0.add(hours(10)),
-        &smp(1.0, 0.0, None),
+        &smp(1.0, None),
         30.0,
         25.0,
     );
     assert!(dh == MAX_DELTA_H && s.spent_usd == 6.0, "gap {dh} {s:?}");
     // clock going backwards bills nothing
-    let (s2, _, dh) = apply_sample(Some(&s), t0.add(hours(9)), &smp(1.0, 0.0, None), 30.0, 25.0);
+    let (s2, _, dh) = apply_sample(Some(&s), t0.add(hours(9)), &smp(1.0, None), 30.0, 25.0);
     assert!(dh == 0.0 && s2.spent_usd == 6.0, "backwards {dh} {s2:?}");
     let next = |s: &BudgetState| s.last_sample_at.unwrap_or_default().add(hours(1));
     // warn once
     s.spent_usd = 24.5;
-    let (s, a, _) = apply_sample(Some(&s), next(&s), &smp(1.0, 0.0, None), 30.0, 25.0);
+    s.aws_usd = 24.5;
+    let (s, a, _) = apply_sample(Some(&s), next(&s), &smp(1.0, None), 30.0, 25.0);
     assert!(a.warn_dm && !a.enforce && s.warned, "warn {s:?} {a:?}");
-    let (mut s, a, _) = apply_sample(Some(&s), next(&s), &smp(1.0, 0.0, None), 30.0, 25.0);
+    let (mut s, a, _) = apply_sample(Some(&s), next(&s), &smp(1.0, None), 30.0, 25.0);
     assert!(!a.warn_dm, "warned twice");
     // cap: DM once, enforce every tick
     s.spent_usd = 29.5;
-    let (s, a, _) = apply_sample(Some(&s), next(&s), &smp(1.0, 0.0, None), 30.0, 25.0);
+    s.aws_usd = 29.5;
+    let (s, a, _) = apply_sample(Some(&s), next(&s), &smp(1.0, None), 30.0, 25.0);
     assert!(
         a.enforce && a.cap_dm && s.capped && s.capped_at.is_some(),
         "cap {s:?} {a:?}"
     );
-    let (s, a, _) = apply_sample(Some(&s), next(&s), &smp(0.0, 0.0, None), 30.0, 25.0);
+    let (s, a, _) = apply_sample(Some(&s), next(&s), &smp(0.0, None), 30.0, 25.0);
     assert!(a.enforce && !a.cap_dm, "still capped {a:?}");
     // a new month starts from zero
     let (s, a, _) = apply_sample(
         Some(&s),
         at(2026, 11, 1, 0, 1),
-        &smp(1.0, 0.0, None),
+        &smp(1.0, None),
         30.0,
         25.0,
     );
@@ -306,13 +195,14 @@ fn apply_sample_steps() {
     let jump = BudgetState {
         month: "2026-11".into(),
         spent_usd: 20.0,
+        aws_usd: 20.0,
         last_sample_at: Some(last),
         ..Default::default()
     };
     let (_, a, _) = apply_sample(
         Some(&jump),
         last.add(hours(5)),
-        &smp(3.0, 0.0, None),
+        &smp(3.0, None),
         30.0,
         25.0,
     );
@@ -326,6 +216,7 @@ fn raised_lines_rearm() {
     let st = BudgetState {
         month: "2026-10".into(),
         spent_usd: 28.0,
+        aws_usd: 28.0,
         warned: true,
         last_sample_at: Some(t0),
         ..Default::default()
@@ -333,7 +224,7 @@ fn raised_lines_rearm() {
     let (s, a, _) = apply_sample(
         Some(&st),
         t0.add(hours(1)),
-        &smp(1.0, 0.0, None),
+        &smp(1.0, None),
         40.0,
         35.0,
     );
@@ -341,14 +232,15 @@ fn raised_lines_rearm() {
         !s.warned && a == BudgetActions::default(),
         "not re-armed {s:?} {a:?}"
     );
-    let (s, a, _) = apply_sample(Some(&s), t0.add(hours(8)), &smp(1.0, 0.0, None), 40.0, 35.0);
+    let (s, a, _) = apply_sample(Some(&s), t0.add(hours(8)), &smp(1.0, None), 40.0, 35.0);
     assert!(a.warn_dm && s.warned, "no DM at 35 {s:?} {a:?}");
-    let (_, a, _) = apply_sample(Some(&s), t0.add(hours(9)), &smp(1.0, 0.0, None), 40.0, 35.0);
+    let (_, a, _) = apply_sample(Some(&s), t0.add(hours(9)), &smp(1.0, None), 40.0, 35.0);
     assert!(!a.warn_dm && !a.cap_dm, "DM twice {a:?}");
     // capped at 30, the cap raised to 40: no longer capped until 40
     let st = BudgetState {
         month: "2026-10".into(),
         spent_usd: 31.0,
+        aws_usd: 31.0,
         warned: true,
         capped: true,
         capped_at: Some(t0),
@@ -358,7 +250,7 @@ fn raised_lines_rearm() {
     let (s, a, _) = apply_sample(
         Some(&st),
         t0.add(hours(1)),
-        &smp(1.0, 0.0, None),
+        &smp(1.0, None),
         40.0,
         35.0,
     );
@@ -380,214 +272,20 @@ fn thresholds() {
     };
     assert_eq!(budget_thresholds(env(&[])), (50.0, 45.0));
     assert_eq!(
-        budget_thresholds(env(&[("FLY_BUDGET_USD", "50")])),
+        budget_thresholds(env(&[("BUDGET_USD", "50")])),
         (50.0, 40.0)
     );
     assert_eq!(
         budget_thresholds(env(&[
-            ("FLY_BUDGET_USD", "0"),
-            ("FLY_BUDGET_WARN_USD", "0")
+            ("BUDGET_USD", "0"),
+            ("BUDGET_WARN_USD", "0")
         ])),
         (0.0, 0.0)
     );
 }
 
-fn budget_view(r: &Router) -> (Value, Value) {
+fn budget_view(r: &Router) -> Value {
     r.load_budget_view()
-}
-
-#[test]
-fn budget_tick() {
-    let _g = serial();
-    let t = new_test_router();
-    let r = t.arc();
-    put_session(&r, "s1", "m1", "one", "started");
-    put_session(&r, "s2", "m2", "two", "started");
-    put_session(&r, "s3", "", "", "paused");
-    link(&r, "m1", "s1");
-    link(&r, "m2", "s2");
-    link(&r, "m3old", "s3");
-    let fx = Effects::install(true);
-    let fly = FakeFly {
-        ms: vec![
-            machine("m1", "started"),
-            machine("m2", "started"),
-            machine("m3old", "started"),
-            machine("x9", "started"),
-            machine("m4", "stopped"),
-        ],
-        vs: vec![vol("v1", "created", 1)],
-        ..Default::default()
-    };
-    let t0 = at(2026, 10, 9, 0, 0);
-    // under the warn line: nothing happens; Also on Fly lists the strangers
-    let (a, _) = r.budget_tick(&fly, None, t0, 30.0, 25.0).expect("tick");
-    assert!(
-        a == BudgetActions::default() && fx.dms().is_empty(),
-        "{a:?} {:?}",
-        fx.dms()
-    );
-    let ids: Vec<String> = budget_view(&r).1["other"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .iter()
-        .map(|o| {
-            format!(
-                "{}:{}",
-                o["kind"].as_str().unwrap_or(""),
-                o["id"].as_str().unwrap_or("")
-            )
-        })
-        .collect();
-    assert_eq!(
-        ids.join(","),
-        "machine:m3old,machine:m4,machine:x9,volume:v1"
-    );
-    // over the cap: pause what can be paused, DM once with the strangers named
-    r.st.do_(|d| {
-        if let Some(b) = d.budget.as_mut() {
-            b.spent_usd = 31.0;
-        }
-    });
-    let (a, p) = r
-        .budget_tick(&fly, None, t0.add(mins(1)), 30.0, 25.0)
-        .expect("tick");
-    assert!(
-        a.enforce && a.cap_dm && p.join(",") == "one" && fx.paused() == "s1",
-        "{a:?} {p:?} {}",
-        fx.paused()
-    );
-    let dms = fx.dms();
-    assert!(
-        dms.len() == 1
-            && dms[0].contains("Paused 1 running session(s): one")
-            && dms[0].contains("m3old, x9"),
-        "dm {dms:?}"
-    );
-    assert_eq!(budget_view(&r).0["capped"], true);
-    // next tick: s2 is free now and gets paused, with a DM naming it; nothing to pause → no DM
-    S2_BUSY.store(false, Ordering::SeqCst);
-    PAUSED.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    r.budget_tick(&fly, None, t0.add(mins(2)), 30.0, 25.0)
-        .expect("tick");
-    assert_eq!(fx.paused(), "s1,s2");
-    assert_eq!(fx.dms().len(), 2, "{:?}", fx.dms());
-    let _ = r.budget_tick(&FakeFly::default(), None, t0.add(mins(3)), 30.0, 25.0);
-    assert_eq!(fx.dms().len(), 2, "DM with nothing paused: {:?}", fx.dms());
-    // Fly unreachable: the error shows, nothing else changes
-    let down = FakeFly {
-        err: Some("down".into()),
-        ..Default::default()
-    };
-    assert!(
-        r.budget_tick(&down, None, t0.add(mins(4)), 30.0, 25.0)
-            .is_err()
-    );
-    assert_eq!(budget_view(&r).1["error"], "down");
-}
-
-/// the cap counts what Fly bills for volume snapshots too: those of Fly's volumes, each snapshot once, past the free
-/// 10 GB, at USD 0.08 per GB-month
-#[test]
-fn the_budget_counts_volume_snapshots() {
-    let _g = serial();
-    assert_eq!(
-        hourly_snapshot_cost(8_000_000_000),
-        0.0,
-        "under the free 10 GB"
-    );
-    let c = hourly_snapshot_cost(20_000_000_000) * HOURS_PER_MONTH;
-    assert!(
-        (c - 0.80).abs() <= 1e-9,
-        "20 GB stored: USD {c} a month, want 0.80"
-    );
-    let t = new_test_router();
-    let r = t.arc();
-    // a time of its own: the snapshot cache is the process's
-    let now = at(2031, 10, 15, 12, 0);
-    let sn = |id: &str, size: i64, status: &str| FlySnapshot {
-        id: id.into(),
-        size,
-        status: status.into(),
-    };
-    let fly = FakeFly {
-        vs: vec![
-            vol("vol_live", "created", 10),
-            vol("vol_rec", "created", 10),
-        ],
-        snaps: Some(BTreeMap::from([
-            (
-                "vol_live".to_string(),
-                vec![
-                    sn("vs_d1", 6_000_000_000, "created"),
-                    sn("vs_x", 9_000_000_000, "failed"),
-                ],
-            ),
-            (
-                "vol_rec".to_string(),
-                vec![
-                    sn("vs_r", 4_000_000_000, "created"),
-                    sn("vs_d1", 6_000_000_000, "created"),
-                ],
-            ),
-        ])),
-        ..Default::default()
-    };
-    r.budget_tick(&fly, None, now, 30.0, 25.0).expect("tick");
-    assert_eq!(
-        fly.asked
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .join(","),
-        "vol_live,vol_rec"
-    );
-    let v = budget_view(&r).0;
-    let want = hourly_volume_cost(20) + hourly_snapshot_cost(10_000_000_000);
-    assert!(
-        v["snapshots"] == 2
-            && (v["snapshotGb"].as_f64().unwrap_or(0.0) - 10.0).abs() <= 1e-9
-            && (v["ratePerHour"].as_f64().unwrap_or(0.0) - want).abs() <= 1e-12,
-        "view {v}, want rate {want}"
-    );
-    // listed at most every 30 min
-    r.budget_tick(&fly, None, now.add(mins(2)), 30.0, 25.0)
-        .expect("tick");
-    assert_eq!(
-        fly.asked.lock().unwrap_or_else(|e| e.into_inner()).len(),
-        2,
-        "listed again within 30 min"
-    );
-}
-
-/// Singapore and Tokyo machines cost more than London's; a region not in Fly's list is priced as the dearest
-#[test]
-fn region_prices() {
-    let g = guest("shared", 2, 2048);
-    let (lhr, sin, nrt) = (
-        hourly_machine_cost(Some(&g), "lhr"),
-        hourly_machine_cost(Some(&g), "sin"),
-        hourly_machine_cost(Some(&g), "nrt"),
-    );
-    assert!(
-        (sin / lhr - 1.269230769 / 1.134615385).abs() < 1e-9
-            && (nrt / lhr - 1.307692308 / 1.134615385).abs() < 1e-9,
-        "lhr {lhr:.4} sin {sin:.4} nrt {nrt:.4}"
-    );
-    assert_eq!(
-        hourly_machine_cost(Some(&g), "xyz"),
-        hourly_machine_cost(Some(&g), "gru")
-    );
-    let mut m = machine("m1", "started");
-    m.region = "nrt".into();
-    let b = burn_rate(std::slice::from_ref(&m), &[]);
-    assert!(
-        near(
-            b.rate_per_hour,
-            hourly_machine_cost(m.config.guest.as_ref(), "nrt")
-        ),
-        "{b:?}"
-    );
 }
 
 /// only the leading replica ticks; the other replica's /api/state shows the same figures
@@ -597,65 +295,34 @@ fn budget_view_on_every_replica() {
     let t = new_test_router();
     let leader = t.arc();
     let (other, _dir) = new_test_router_on(&t);
-    let fly = FakeFly {
-        ms: vec![machine("m1", "started")],
-        ..Default::default()
+    let aws = FakeAws {
+        inv: AwsInventory {
+            instances: vec![inst("i-1", "eu-west-2", "t3.medium", "running")],
+            ..Default::default()
+        },
+        billed: 0.0,
+        calls: AtomicUsize::new(0),
     };
     let t0 = at(2026, 10, 9, 0, 0);
     leader
-        .budget_tick(&fly, None, t0, 30.0, 25.0)
+        .budget_tick(Some(&aws), t0, 30.0, 25.0)
         .expect("tick");
     leader
-        .budget_tick(&fly, None, t0.add(hours(1)), 30.0, 25.0)
+        .budget_tick(Some(&aws), t0.add(hours(1)), 30.0, 25.0)
         .expect("tick");
     leader.bb_budget_tick(&[], t0, 10.0, 8.0);
     let mut out = Map::new();
     for h in crate::features::state_hooks() {
         h(&other, &mut out);
     }
-    let (b, f, bb) = (&out["budget"], &out["fly"], &out["browserbaseBudget"]);
+    let (b, bb) = (&out["budget"], &out["browserbaseBudget"]);
     assert!(
         b["capUsd"] == 30.0
             && b["spentUsd"].as_f64().unwrap_or(0.0) > 0.0
-            && f["machines"] == 1
+            && b["running"] == 1
             && bb["capUsd"] == 10.0,
-        "budget {b} fly {f} bb {bb}"
+        "budget {b} bb {bb}"
     );
-}
-
-/// 2026-11-17: the app showed 185 volumes "outside the sessions"; only what is neither a session's nor deleted counts
-#[test]
-fn only_leftover_volumes_are_outside_the_sessions() {
-    let t = new_test_router();
-    add_session(&t, "s1", "running", "", false);
-    t.st.do_(|d| {
-        if let Some(s) = d.sessions.get_mut("s1") {
-            s.machine_id = "m1".into();
-        }
-        d.machines.insert("m1".into(), "s1".into());
-    });
-    let ms = vec![FlyMachine {
-        id: "m1".into(),
-        state: "started".into(),
-        ..Default::default()
-    }];
-    let sv = crate::volsweep::SESSION_VOLUME;
-    let v = |id: &str, state: &str, att: &str| FlyVolume {
-        id: id.into(),
-        name: sv.into(),
-        state: state.into(),
-        attached_machine_id: att.into(),
-        ..Default::default()
-    };
-    let vs = vec![
-        v("vol_live", "created", "m1"),
-        v("vol_gone1", "pending_destroy", ""),
-        v("vol_gone2", "destroying", ""),
-        v("vol_left", "created", ""),
-    ];
-    let ids: Vec<String> = t.also_on_fly(&ms, &vs).into_iter().map(|o| o.id).collect();
-    assert_eq!(ids, vec!["vol_left".to_string()]);
-    assert_eq!(live_volumes(&vs), 2);
 }
 
 fn inst(id: &str, region: &str, typ: &str, state: &str) -> AwsInstance {
@@ -887,18 +554,12 @@ fn budget_cap_pauses_fabric_sessions() {
         calls: AtomicUsize::new(0),
     };
     let (a, _) = r
-        .budget_tick(
-            &FakeFly::default(),
-            Some(&aws),
-            at(2026, 11, 20, 0, 0),
-            50.0,
-            45.0,
-        )
+        .budget_tick(Some(&aws), at(2026, 11, 20, 0, 0), 50.0, 45.0)
         .expect("tick");
     assert!(a.enforce && fx.paused() == "sf", "{a:?} {}", fx.paused());
     let dms = fx.dms();
     assert!(dms.len() == 1 && !dms[0].contains("i-host"), "{dms:?}");
-    let v = budget_view(&r).0;
+    let v = budget_view(&r);
     let ap = &v["aws"];
     assert_eq!(
         ap["other"].as_array().map(Vec::len),
@@ -918,21 +579,13 @@ fn one_pool() {
     let st = BudgetState {
         month: "2026-11".into(),
         spent_usd: 20.0,
+        aws_usd: 20.0,
         last_sample_at: Some(t0),
         ..Default::default()
     };
-    let (s, _, _) = apply_sample(
-        Some(&st),
-        t0.add(hours(1)),
-        &smp(1.0, 2.0, None),
-        50.0,
-        45.0,
-    );
+    let (s, _, _) = apply_sample(Some(&st), t0.add(hours(1)), &smp(2.0, None), 50.0, 45.0);
     assert!(
-        near(s.spent_usd, 23.0)
-            && near(s.aws_usd, 2.0)
-            && near(s.fly_part(), 21.0)
-            && near(s.pool(), 23.0),
+        near(s.spent_usd, 22.0) && near(s.aws_usd, 22.0) && near(s.pool(), 22.0),
         "{s:?}"
     );
     let bill = |usd: f64| AwsBilled {
@@ -943,25 +596,19 @@ fn one_pool() {
     let (s, a, _) = apply_sample(
         Some(&s),
         t0.add(hours(2)),
-        &smp(1.0, 2.0, Some(bill(26.0))),
+        &smp(2.0, Some(bill(46.0))),
         50.0,
         45.0,
     );
     assert!(
-        near(s.aws_part(), 26.0) && near(s.pool(), 22.0 + 26.0) && a.warn_dm,
+        near(s.aws_part(), 46.0) && near(s.pool(), 46.0) && a.warn_dm,
         "{s:?} {a:?}"
     );
-    let (s, a, _) = apply_sample(
-        Some(&s),
-        t0.add(hours(3)),
-        &smp(0.0, 30.0, None),
-        50.0,
-        45.0,
-    );
+    let (s, a, _) = apply_sample(Some(&s), t0.add(hours(3)), &smp(30.0, None), 50.0, 45.0);
     assert!(
-        near(s.aws_usd, 34.0)
-            && near(s.aws_part(), 34.0)
-            && near(s.pool(), 22.0 + 34.0)
+        near(s.aws_usd, 54.0)
+            && near(s.aws_part(), 54.0)
+            && near(s.pool(), 54.0)
             && a.enforce
             && a.cap_dm,
         "{s:?} {a:?}"
@@ -969,7 +616,7 @@ fn one_pool() {
     let (s, _, _) = apply_sample(
         Some(&s),
         at(2026, 12, 1, 0, 1),
-        &smp(0.0, 0.0, Some(bill(99.0))),
+        &smp(0.0, Some(bill(99.0))),
         50.0,
         45.0,
     );
@@ -981,37 +628,34 @@ fn budget_tick_pauses_aws_sessions() {
     let _g = serial();
     let t = new_test_router();
     let r = t.arc();
-    put_session(&r, "s1", "m1", "on fly", "started");
-    put_session(&r, "s2", "i-aaa", "on aws", "started");
-    link(&r, "m1", "s1");
-    link(&r, "i-aaa", "s2");
-    let fx = Effects::install(false);
-    let fly = FakeFly {
-        ms: vec![machine("m1", "started")],
-        ..Default::default()
-    };
+    put_session(&r, "s1", "i-aaa", "one", "started");
+    put_session(&r, "s2", "i-bbb", "two", "started");
+    link(&r, "i-aaa", "s1");
+    link(&r, "i-bbb", "s2");
+    let fx = Effects::install(true);
     let mut aaa = inst("i-aaa", "eu-west-2", "t3.medium", "running");
     aaa.public_ip = "1.1.1.1".into();
+    let mut bbb = inst("i-bbb", "eu-west-2", "t3.medium", "running");
+    bbb.public_ip = "1.1.1.2".into();
     let mut bake = inst("i-bake", "eu-west-2", "t3.medium", "running");
     bake.name = "jarvis4-bake".into();
     let aws = FakeAws {
         inv: AwsInventory {
-            instances: vec![aaa, bake],
+            instances: vec![aaa, bbb, bake],
             ..Default::default()
         },
         billed: 1.5,
         calls: AtomicUsize::new(0),
     };
     let t0 = at(2026, 11, 4, 0, 0);
-    r.budget_tick(&fly, Some(&aws), t0, 50.0, 45.0)
-        .expect("tick");
-    let v = budget_view(&r).0;
+    r.budget_tick(Some(&aws), t0, 50.0, 45.0).expect("tick");
+    let v = budget_view(&r);
     let ap = &v["aws"];
     assert!(
         aws.calls.load(Ordering::SeqCst) == 1
             && ap["billedUsd"] == 1.5
             && v["spentUsd"] == 1.5
-            && ap["running"] == 2
+            && ap["running"] == 3
             && v["running"] == 3
             && ap["account"] == "795109470764",
         "{v}"
@@ -1022,50 +666,45 @@ fn budget_tick_pauses_aws_sessions() {
         "other {o:?}"
     );
     // Cost Explorer is read again only after AWS_BILLED_EVERY
-    r.budget_tick(&fly, Some(&aws), t0.add(hours(1)), 50.0, 45.0)
+    r.budget_tick(Some(&aws), t0.add(hours(1)), 50.0, 45.0)
         .expect("tick");
     assert_eq!(
         aws.calls.load(Ordering::SeqCst),
         1,
         "Cost Explorer asked every tick"
     );
-    r.budget_tick(
-        &fly,
-        Some(&aws),
-        t0.add(AWS_BILLED_EVERY + mins(1)),
-        50.0,
-        45.0,
-    )
-    .expect("tick");
+    r.budget_tick(Some(&aws), t0.add(AWS_BILLED_EVERY + mins(1)), 50.0, 45.0)
+        .expect("tick");
     assert_eq!(
         aws.calls.load(Ordering::SeqCst),
         2,
         "Cost Explorer not asked again"
     );
-    // over the cap: both runners' sessions pause, the stranger is named, the DM gives the split
+    // over the cap: free sessions pause (s2 is busy), the stranger is named
     r.st.do_(|d| {
         if let Some(b) = d.budget.as_mut() {
-            b.spent_usd = 49.9;
+            b.spent_usd = 50.0;
+            b.aws_usd = 50.0;
         }
     });
     let (a, _) = r
-        .budget_tick(
-            &fly,
-            Some(&aws),
-            t0.add(AWS_BILLED_EVERY + mins(2)),
-            50.0,
-            45.0,
-        )
+        .budget_tick(Some(&aws), t0.add(AWS_BILLED_EVERY + mins(2)), 50.0, 45.0)
         .expect("tick");
-    assert!(a.enforce && fx.paused() == "s1,s2", "{a:?} {}", fx.paused());
+    assert!(a.enforce && fx.paused() == "s1", "{a:?} {}", fx.paused());
     let dms = fx.dms();
     assert!(
         dms.len() == 1
-            && dms[0].contains("i-bake")
-            && dms[0].contains("(Fly USD")
-            && dms[0].contains("AWS USD"),
+            && dms[0].contains("Paused 1 running session(s): one")
+            && dms[0].contains("i-bake"),
         "{dms:?}"
     );
+    // next tick: s2 is free now and gets paused
+    S2_BUSY.store(false, Ordering::SeqCst);
+    PAUSED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    r.budget_tick(Some(&aws), t0.add(AWS_BILLED_EVERY + mins(3)), 50.0, 45.0)
+        .expect("tick");
+    assert_eq!(fx.paused(), "s1,s2");
+    assert_eq!(fx.dms().len(), 2, "{:?}", fx.dms());
 }
 
 static AWS_URL: Mutex<String> = Mutex::new(String::new());
@@ -1263,9 +902,8 @@ fn aws_instance_owners() {
         calls: AtomicUsize::new(0),
     };
     let rows = |now: GoTime| -> (BTreeMap<String, String>, BTreeMap<String, String>) {
-        r.budget_tick(&FakeFly::default(), Some(&aws), now, 50.0, 45.0)
-            .expect("tick");
-        let ap = budget_view(&r).0["aws"].clone();
+        r.budget_tick(Some(&aws), now, 50.0, 45.0).expect("tick");
+        let ap = budget_view(&r)["aws"].clone();
         let of = |k: &str| -> BTreeMap<String, String> {
             ap[k]
                 .as_array()

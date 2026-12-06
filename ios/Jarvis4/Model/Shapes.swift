@@ -514,8 +514,9 @@ struct LostMachine: Equatable, Hashable {
     switch flyState {
     case "stopped": "Stopped"
     case "suspended": "Suspended"
-    case "failed": "Failed on Fly"
-    case "gone": "Gone from Fly"
+    case "failed": "Failed"
+    case "gone": "Gone"
+    case "released": "Released"
     default: "Destroyed"
     }
   }

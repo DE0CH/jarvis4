@@ -36,7 +36,6 @@ pub mod fabricrunner;
 pub mod failures;
 pub mod features;
 pub mod flows;
-pub mod flyorgs;
 pub mod geminiusage;
 pub mod grants;
 pub mod handover;
@@ -121,7 +120,6 @@ pub mod timemachine;
 pub mod titles;
 pub mod types;
 pub mod uploads;
-pub mod volsweep;
 pub mod vouch;
 pub mod watches;
 pub mod wgserve;
@@ -164,7 +162,7 @@ fn main() {
         session_image_sig: std::env::var("SESSION_IMAGE_SIG").unwrap_or_default(),
         image_sigs: crate::flows::load_image_sigs(&sigs_file),
         image_order: crate::flows::load_image_order(&sigs_file),
-        region: env("FLY_REGION", "lhr"),
+        region: env("SESSION_REGION", "lhr"),
         machine_url: std::env::var("MACHINE_URL").unwrap_or_default(),
         access_team: env("ACCESS_TEAM", "de0ch.cloudflareaccess.com"),
         app_aud: std::env::var("ACCESS_APP_AUD").unwrap_or_default(),

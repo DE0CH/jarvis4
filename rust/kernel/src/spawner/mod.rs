@@ -1,39 +1,37 @@
-//! The spawner (DESIGN "Target design"), the kernel's only holder of the Fly token. It attests Fly
-//! facts only, so every cert it signs has the pair ⊤:
+//! The spawner (DESIGN "Target design"), the kernel's only holder of the AWS and fabric credentials. It attests
+//! runner facts only, so every cert it signs has the pair ⊤:
 //!
-//!   spawn:   a notarized cert into source-x → a new empty volume and a Fly machine on it with the source's image (by
-//!            digest) and the machine env naming the source, the kernel's roster and root key
-//!   init:    M started on Fly with that digest → its keys (jarvis2-init, through Fly) → (source-x, fly-M, ⊤) naming
-//!            them and the image Fly runs; the first cert signed is the one kept
-//!   kill:    M destroyed, confirmed through Fly → (fly-M, source-y, ⊤), source-y holding M's image and settings and
-//!            the hash of the snapshot M signed (the source's own when M sent none); one kill cert per machine
+//!   spawn:   a notarized cert into source-x → a new machine (AWS EC2 instance or fabric sandbox) with the source's
+//!            image (by digest) and the machine env naming the source, the kernel's roster and root key
+//!   init:    M started with that digest → its keys → (source-x, <runner>-M, ⊤) naming them and the image it runs;
+//!            the first cert signed is the one kept
+//!   kill:    M destroyed, confirmed through its runner → (<runner>-M, source-y, ⊤), source-y holding M's image and
+//!            settings and the hash of the snapshot M signed (the source's own when M sent none); one kill cert per machine
 //!   destroy: a machine the spawner made that never came up (a spawn whose answer was lost) → destroyed, no cert
 //!
-//! Each call is single runner calls with no waiting or retrying: the router retries (a 409 while Fly isn't there
-//! yet), moves a spawn off a full host by spawning again, finds the machine of a spawn whose answer was lost with its
-//! read-only token, and calls kill again while a volume is left. A second machine from one source can't take the line:
-//! the notarizer refuses a second successor of a source.
+//! Each call is single runner calls with no waiting or retrying: the router retries (a 409 while the machine isn't
+//! there yet), moves a spawn off a full host by spawning again, and finds the machine of a spawn whose answer was lost
+//! with its read-only credentials. A second machine from one source can't take the line: the notarizer refuses a second
+//! successor of a source.
 //!
 //! The machines it made, and each kill's cert, are kept on its own volume (spawner.json), so a restart neither forgets
-//! a machine nor signs a second kill of one. The tokens are kept in memory only: after a restart the setup session (or
-//! the app's Recover) sends them again. In the copy flip (flip.rs) the machines and the tokens move to the other copy's
-//! spawner, sealed to it, and this one freezes: it makes no runner call after its handoff.
+//! a machine nor signs a second kill of one. The credentials are kept in memory only: after a restart the setup session
+//! (or the app's Recover) sends them again. In the copy flip (flip.rs) the machines and credentials move to the other
+//! copy's spawner, sealed to it, and this one freezes: it makes no runner call after its handoff.
 
 pub mod aws;
 pub mod awsserial;
 pub mod fabric;
-pub mod fly;
 #[cfg(test)]
 mod tests;
 
 use crate::serve::{
     Answer, Continuity, Server, Stateful, fail, fail_because, handle, log, no_roster,
 };
-use aws::{AwsApi, AwsCredentials, AwsError, WireGuard, aws_region, instance_type};
+use aws::{AwsCredentials, AwsError, WireGuard, aws_region, instance_type};
 use fabric::{
     FabricApi, FabricCredentials, FabricError, FabricInput, fabric_id, fabric_image_digest,
 };
-use fly::{Fly, FlyRunner, fly_status, size_guest};
 use jarvis_doc::perm::Pair;
 use jarvis_doc::{
     Cert, Keys, Kind, Machine as DocMachine, Notarized, Object, Source, by, now, peek_cert,
@@ -94,15 +92,10 @@ fn reported_digest(r: &str) -> String {
 }
 
 const MAX_DISK_GB: i64 = 500;
-const INFO_FLY_TOKEN: &str = "jarvis2/fly-token";
 const INFO_AWS_KEY: &str = "jarvis4/aws-credentials";
 const INFO_FABRIC: &str = "jarvis4/fabric-credentials";
 
 // the reasons of the spawner's refusals the router acts on (the error answer's "reason")
-/// 503: the setup session (or the app's Recover) sends the token again
-pub const REASON_NO_FLY_TOKEN: &str = "no-fly-token";
-/// 502: Fly refused or didn't answer; the call may be made again
-pub const REASON_FLY: &str = "fly";
 /// 503: the setup session (or the app's Recover) sends the AWS key again
 pub const REASON_NO_AWS_KEY: &str = "no-aws-key";
 /// 502: EC2 refused or didn't answer; the call may be made again
@@ -113,15 +106,15 @@ pub const REASON_NO_FABRIC_KEY: &str = "no-fabric-key";
 pub const REASON_FABRIC: &str = "fabric";
 /// 409: the session's conversation already has a sandbox the spawner made
 pub const REASON_FABRIC_BUSY: &str = "fabric-busy";
-/// 502: Fly's 412 volume_placement_capacity; the volume is deleted, spawn again
+/// 502: InsufficientInstanceCapacity; spawn again
 pub const REASON_HOST_FULL: &str = "host-full";
 /// 404: not a machine the spawner made
 pub const REASON_UNKNOWN: &str = "unknown-machine";
 /// 409: init before the runner says started (AWS: before the keys line)
 pub const REASON_NOT_STARTED: &str = "not-started";
-/// 409: Fly runs another digest than the source's
+/// 409: runner reports another digest than the source's
 pub const REASON_WRONG_IMAGE: &str = "wrong-image";
-/// 409: Fly doesn't say destroyed yet; kill (or destroy) again
+/// 409: runner doesn't say destroyed yet; kill (or destroy) again
 pub const REASON_NOT_DESTROYED: &str = "not-destroyed";
 /// 400: the snapshot isn't signed by the machine's key
 pub const REASON_BAD_SNAPSHOT: &str = "bad-snapshot";
@@ -133,8 +126,7 @@ pub const REASON_KILLED: &str = "killed";
 /// the runners' refusals that aren't a runner's answer
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Missing {
-    /// the spawner restarted and the setup session (or the app's Recover) hasn't sent the token again
-    FlyToken,
+    /// the spawner restarted and the setup session (or the app's Recover) hasn't sent the credentials again
     AwsKey,
     Fabric,
     /// the machine hasn't written its keys line yet (its image is still being pulled)
@@ -144,7 +136,6 @@ pub enum Missing {
 impl std::fmt::Display for Missing {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Missing::FlyToken => "the spawner has no Fly token yet (infra/setup.py sends it)",
             Missing::AwsKey => {
                 "the spawner has no AWS key yet (infra/setup.py aws-credentials sends it)"
             }
@@ -152,6 +143,31 @@ impl std::fmt::Display for Missing {
             Missing::NotYet => "no keys on the console yet",
         })
     }
+}
+
+/// Machine size string ("small", "medium", "large", "16gb", "32gb", …) → memory in GB (0 = invalid).
+pub fn size_mem_gb(size: &str) -> i64 {
+    match size {
+        "small" => return 2,
+        "medium" => return 4,
+        "large" => return 8,
+        _ => {}
+    }
+    let Some(rest) = size.strip_suffix("gb") else {
+        return 0;
+    };
+    let Ok(n) = rest.parse::<i64>() else {
+        return 0;
+    };
+    if n < 16 || (n & (n - 1)) != 0 || n > 1024 {
+        return 0;
+    }
+    n
+}
+
+/// An AWS EC2 runner (AwsApi in production, a fake in tests).
+pub trait AwsRunner: Runner {
+    fn configure(&self, creds: AwsCredentials);
 }
 
 impl std::error::Error for Missing {}
@@ -282,15 +298,13 @@ struct StateFile {
 
 /// what the mutex guards
 struct St {
-    /// the Fly token (memory only), handed over with the machines
-    token: String,
     aws_key: Option<AwsCredentials>,
     fabric_key: Option<FabricCredentials>,
     machines: BTreeMap<String, Machine>,
 }
 
 /// a machine id's runner: an EC2 instance id (i-…) is AWS's, x<32 hex> (a sandbox's id) the fabric's, anything else
-/// Fly's (a Fly machine id is hex only)
+/// is a legacy Fly machine id (retired)
 pub fn runner_of(id: &str) -> &'static str {
     if id.starts_with("i-") {
         "aws"
@@ -301,18 +315,13 @@ pub fn runner_of(id: &str) -> &'static str {
     }
 }
 
-fn or_fly(runner: &str) -> &str {
-    if runner.is_empty() { "fly" } else { runner }
-}
-
 /// the machine's object, "<runner>-<id>"
 pub fn object(id: &str) -> Object {
     Object(format!("{}-{id}", runner_of(id)))
 }
 
 /// the digest of the image a machine of this runner may run: the fabric image on the fabric, either the fabric
-/// image (with aviary's sandbox pre-unpacked) or the session image on AWS, and only the <8 GiB session image on
-/// Fly; "" for any other reference
+/// image (with aviary's sandbox pre-unpacked) or the session image on AWS; "" for any other reference
 fn machine_image_digest(runner: &str, r: &str) -> String {
     match runner {
         "fabric" => fabric_image_digest(r),
@@ -320,15 +329,14 @@ fn machine_image_digest(runner: &str, r: &str) -> String {
             let d = fabric_image_digest(r);
             if d.is_empty() { image_digest(r) } else { d }
         }
-        _ => image_digest(r),
+        _ => String::new(),
     }
 }
 
 /// a runner call that failed, answered with its reason
-fn fly_fail(what: &str, e: anyhow::Error) -> anyhow::Error {
+fn runner_fail(what: &str, e: anyhow::Error) -> anyhow::Error {
     if let Some(m) = e.downcast_ref::<Missing>() {
         return match m {
-            Missing::FlyToken => fail_because(503, REASON_NO_FLY_TOKEN, m.to_string()),
             Missing::AwsKey => fail_because(503, REASON_NO_AWS_KEY, m.to_string()),
             Missing::Fabric => fail_because(503, REASON_NO_FABRIC_KEY, m.to_string()),
             Missing::NotYet => fail_because(409, REASON_NOT_STARTED, m.to_string()),
@@ -340,7 +348,10 @@ fn fly_fail(what: &str, e: anyhow::Error) -> anyhow::Error {
     if e.downcast_ref::<AwsError>().is_some() {
         return fail_because(502, REASON_AWS, format!("aws {what}: {e:#}"));
     }
-    fail_because(502, REASON_FLY, format!("fly {what}: {e:#}"))
+    if e.downcast_ref::<crate::serve::Fail>().is_some() {
+        return e;
+    }
+    fail_because(502, REASON_AWS, format!("runner {what}: {e:#}"))
 }
 
 /// what a machine signed over its snapshot (the hex sha256 of the tarball)
@@ -365,7 +376,7 @@ pub struct SpawnInput {
     pub size: String,
     #[serde(default)]
     pub disk_gb: i64,
-    /// "aws", "fabric" or "fly" ("" = fly)
+    /// "aws" or "fabric"
     #[serde(default)]
     pub runner: String,
     /// a fabric machine's conversation at hermit
@@ -386,12 +397,9 @@ pub struct Spawner {
     signer: Signer,
     agreement: Opener,
     trust: Arc<Trust>,
-    fly: Arc<dyn Fly>,
-    aws: Option<Arc<AwsApi>>,
+    aws: Option<Arc<dyn AwsRunner>>,
     fabric: OnceLock<(Arc<FabricApi>, BTreeMap<String, String>)>,
-    /// what every Fly machine's config env gets (the router's address); the roster and the root key are added per spawn
-    env: Option<BTreeMap<String, String>>,
-    /// the same for an AWS machine (the router's address on the tailnet)
+    /// what every AWS machine gets (the router's address on WireGuard)
     aws_env: Option<BTreeMap<String, String>>,
     path: PathBuf,
 }
@@ -403,17 +411,14 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 }
 
 impl Spawner {
-    /// the state at path (made if missing), its mode beside it. env, aws_env: the env every Fly / AWS machine gets
-    /// (the router's address as that runner's machines reach it). aws None: no AWS runner.
-    #[allow(clippy::too_many_arguments)]
+    /// the state at path (made if missing), its mode beside it. aws_env: the env every AWS machine gets
+    /// (the router's address on WireGuard). aws None: no AWS runner.
     pub fn open(
         path: &Path,
         signer: Signer,
         agreement: Opener,
         t: Arc<Trust>,
-        fly: Arc<dyn Fly>,
-        aws: Option<Arc<AwsApi>>,
-        env: Option<BTreeMap<String, String>>,
+        aws: Option<Arc<dyn AwsRunner>>,
         aws_env: Option<BTreeMap<String, String>>,
     ) -> anyhow::Result<Spawner> {
         let cont = Continuity::open(&with_suffix(path, ".mode"))?;
@@ -440,7 +445,6 @@ impl Spawner {
             op: RwLock::new(()),
             cont,
             st: Mutex::new(St {
-                token: String::new(),
                 aws_key: None,
                 fabric_key: None,
                 machines,
@@ -448,10 +452,8 @@ impl Spawner {
             signer,
             agreement,
             trust: t,
-            fly,
             aws,
             fabric: OnceLock::new(),
-            env,
             aws_env,
             path: path.into(),
         })
@@ -497,21 +499,16 @@ impl Spawner {
     /// the API of a machine id's runner
     fn runner(&self, id: &str) -> Arc<dyn Runner> {
         match runner_of(id) {
-            "aws" if self.aws.is_some() => self
-                .aws
-                .clone()
-                .map(|a| a as Arc<dyn Runner>)
-                .unwrap_or_else(|| self.fly_runner()),
+            "aws" => match &self.aws {
+                Some(a) => a.clone(),
+                None => Arc::new(NoAws),
+            },
             "fabric" => match self.fabric.get() {
                 Some((f, _)) => f.clone(),
                 None => Arc::new(NoFabric),
             },
-            _ => self.fly_runner(),
+            _ => Arc::new(RetiredFly),
         }
-    }
-
-    fn fly_runner(&self) -> Arc<dyn Runner> {
-        Arc::new(FlyRunner(self.fly.clone()))
     }
 
     /// a call may go on (callers hold op shared)
@@ -571,32 +568,8 @@ impl Spawner {
         Ok(json!({"kind": "fabric-credentials-set"}))
     }
 
-    /// {"FLY_API_TOKEN": …} sealed to the spawner's agreement key
-    pub fn set_fly_token(&self, sealed: &Sealed) -> anyhow::Result<Value> {
-        let _op = self.shared();
-        self.serving()?;
-        let plain = self
-            .agreement
-            .open(sealed, INFO_FLY_TOKEN)
-            .map_err(|_| fail(400, "can't open the Fly token"))?;
-        #[derive(Deserialize, Default)]
-        struct T {
-            #[serde(default, rename = "FLY_API_TOKEN")]
-            token: String,
-        }
-        let v: T = serde_json::from_slice(&plain).unwrap_or_default();
-        if v.token.is_empty() {
-            return Err(fail(400, "no FLY_API_TOKEN"));
-        }
-        self.fly.configure(&v.token);
-        self.lock().token = v.token;
-        log("Fly token set");
-        Ok(json!({"kind": "fly-token-set"}))
-    }
-
-    /// a machine on a new, empty disk on the source's runner (Fly: a volume and one create on it; AWS: one instance;
-    /// the fabric: the conversation's sandbox), from a notarized source → {kind: "created", id, source, volume}. A Fly
-    /// create that fails deletes the volume (one try; a volume left is the router's sweep's).
+    /// a machine on a new, empty disk on the source's runner (AWS: one instance; the fabric: the conversation's
+    /// sandbox), from a notarized source → {kind: "created", id, source, volume}.
     pub fn spawn(&self, i: &SpawnInput) -> anyhow::Result<Value> {
         let _op = self.shared();
         self.serving()?;
@@ -611,29 +584,18 @@ impl Spawner {
             _ => return Err(fail(400, "a spawn is from a cert into a source")),
         };
         let content = c.source.clone().unwrap_or_else(empty_source);
-        if machine_image_digest(&i.runner, &content.image).is_empty() {
-            let want = match i.runner.as_str() {
-                "fabric" => fabric::FABRIC_REPO.to_string(),
-                "aws" => format!("{} or {}", fabric::FABRIC_REPO, SESSION_REPO),
-                _ => SESSION_REPO.to_string(),
-            };
-            return Err(fail(
-                400,
-                format!("the source's image isn't {want} pinned by digest"),
-            ));
-        }
-        let (kind, cpus, mem) = size_guest(&i.size);
-        if kind.is_empty() {
+        let mem_gb = size_mem_gb(&i.size);
+        if mem_gb == 0 {
             return Err(fail(
                 400,
                 "size: small, medium, large or a doubling past it (16gb, 32gb, …)",
             ));
         }
+        let mem = mem_gb * 1024;
         if i.disk_gb < 1 || i.disk_gb > MAX_DISK_GB || i.region.is_empty() {
             return Err(fail(400, format!("diskGb 1 to {MAX_DISK_GB} and a region")));
         }
         let run: Arc<dyn Runner> = match i.runner.as_str() {
-            "" | "fly" => self.fly_runner(),
             "aws" => {
                 let Some(aws) = &self.aws else {
                     return Err(fail(503, "this spawner has no AWS runner"));
@@ -663,26 +625,36 @@ impl Spawner {
                 fi.check().map_err(|e| fail(400, e))?;
                 f.clone()
             }
-            _ => return Err(fail(400, "runner: aws, fabric or fly")),
+            _ => return Err(fail(400, "runner: aws or fabric")),
         };
+        if machine_image_digest(&i.runner, &content.image).is_empty() {
+            let want = match i.runner.as_str() {
+                "fabric" => fabric::FABRIC_REPO.to_string(),
+                _ => format!("{} or {}", fabric::FABRIC_REPO, SESSION_REPO),
+            };
+            return Err(fail(
+                400,
+                format!("the source's image isn't {want} pinned by digest"),
+            ));
+        }
         let base = match i.runner.as_str() {
             "aws" => self.aws_env.clone(),
             "fabric" => self.fabric.get().map(|(_, e)| e.clone()),
-            _ => self.env.clone(),
+            _ => None,
         };
         let Some(base) = base else {
             return Err(fail(
                 503,
                 format!(
-                    "the spawner has no router address for its {} machines (KERNEL_MACHINE_URL, KERNEL_AWS_MACHINE_URL, KERNEL_FABRIC_MACHINE_URL)",
-                    or_fly(&i.runner)
+                    "the spawner has no router address for its {} machines (KERNEL_AWS_MACHINE_URL, KERNEL_FABRIC_MACHINE_URL)",
+                    i.runner
                 ),
             ));
         };
         let Some(rd) = self.trust.doc() else {
             return Err(fail(503, no_roster()));
         };
-        let guest = json!({"cpu_kind": kind, "cpus": cpus, "memory_mb": mem});
+        let guest = json!({"memory_mb": mem});
         // the machine checks the kernel's identities against the root key's roster (rust/machine kernelboot)
         let mut env = BTreeMap::from([
             ("JARVIS2_SOURCE".to_string(), c.succ.0.clone()),
@@ -707,15 +679,6 @@ impl Spawner {
         let (id, vid) = match created {
             Ok(x) => x,
             Err(e) => {
-                if fly_status(&e) == (412, "volume_placement_capacity".to_string()) {
-                    // the volume's host has no room for this machine; a volume is pinned to its host, so a new spawn
-                    // (a new volume) is the way to another host
-                    return Err(fail_because(
-                        502,
-                        REASON_HOST_FULL,
-                        format!("fly create: {e:#}"),
-                    ));
-                }
                 if e.downcast_ref::<AwsError>()
                     .is_some_and(|a| a.code == "InsufficientInstanceCapacity")
                 {
@@ -725,7 +688,7 @@ impl Spawner {
                         format!("aws create: {e:#}"),
                     ));
                 }
-                return Err(fly_fail("create", e));
+                return Err(runner_fail("create", e));
             }
         };
         let runner = match runner_of(&id) {
@@ -796,7 +759,7 @@ impl Spawner {
             return Ok(c.clone());
         }
         let run = self.runner(id);
-        let fm = run.inspect(id).map_err(|e| fly_fail("inspect", e))?;
+        let fm = run.inspect(id).map_err(|e| runner_fail("inspect", e))?;
         if fm.state != "started" {
             return Err(fail_because(
                 409,
@@ -815,7 +778,7 @@ impl Spawner {
                 ),
             ));
         }
-        let k = run.init(id).map_err(|e| fly_fail("init", e))?;
+        let k = run.init(id).map_err(|e| runner_fail("init", e))?;
         let keys = Keys {
             signing_key: k.signing_key.clone(),
             encryption_key: k.encryption_key.clone(),
@@ -868,11 +831,11 @@ impl Spawner {
     /// listed it ("" on AWS and the fabric)
     fn destroy_on_runner(&self, id: &str) -> anyhow::Result<String> {
         let run = self.runner(id);
-        let mut fm = run.inspect(id).map_err(|e| fly_fail("inspect", e))?;
+        let mut fm = run.inspect(id).map_err(|e| runner_fail("inspect", e))?;
         let vol = fm.volume.clone();
         if fm.state != "destroyed" {
             let derr = run.destroy(id);
-            fm = run.inspect(id).map_err(|e| fly_fail("inspect", e))?;
+            fm = run.inspect(id).map_err(|e| runner_fail("inspect", e))?;
             if fm.state != "destroyed" {
                 let why = match derr {
                     Ok(()) => "<nil>".to_string(),
@@ -902,9 +865,7 @@ impl Spawner {
         if v.is_empty() {
             return String::new();
         }
-        if let Err(e) = self.runner(id).delete_volume(&v)
-            && fly_status(&e).0 != 404
-        {
+        if let Err(e) = self.runner(id).delete_volume(&v) {
             log(&format!(
                 "machine {id}: volume {v}: delete: {e:#} (the router kills it again)"
             ));
@@ -1028,7 +989,7 @@ impl Spawner {
                 let fm = self
                     .runner(id)
                     .inspect(id)
-                    .map_err(|e| fly_fail("inspect", e))?;
+                    .map_err(|e| runner_fail("inspect", e))?;
                 if fm.source.is_empty() {
                     return Err(fail_because(
                         404,
@@ -1079,7 +1040,7 @@ fn new_source() -> Object {
     ))
 }
 
-/// the runner of a fabric machine on a spawner without the fabric runner: every call fails, none reaches Fly
+/// the runner of a fabric machine on a spawner without the fabric runner
 struct NoFabric;
 
 impl Runner for NoFabric {
@@ -1100,6 +1061,48 @@ impl Runner for NoFabric {
     }
 }
 
+/// the runner of an AWS machine on a spawner without the AWS runner
+struct NoAws;
+
+impl Runner for NoAws {
+    fn create(&self, _: &CreateInput) -> anyhow::Result<(String, String)> {
+        Err(Missing::AwsKey.into())
+    }
+    fn inspect(&self, _: &str) -> anyhow::Result<RunMachine> {
+        Err(Missing::AwsKey.into())
+    }
+    fn init(&self, _: &str) -> anyhow::Result<MachineKeys> {
+        Err(Missing::AwsKey.into())
+    }
+    fn destroy(&self, _: &str) -> anyhow::Result<()> {
+        Err(Missing::AwsKey.into())
+    }
+    fn delete_volume(&self, _: &str) -> anyhow::Result<()> {
+        Err(Missing::AwsKey.into())
+    }
+}
+
+/// legacy Fly machine ids: Fly has been retired
+struct RetiredFly;
+
+impl Runner for RetiredFly {
+    fn create(&self, _: &CreateInput) -> anyhow::Result<(String, String)> {
+        Err(fail(410, "the Fly runner has been retired"))
+    }
+    fn inspect(&self, _: &str) -> anyhow::Result<RunMachine> {
+        Err(fail(410, "the Fly runner has been retired"))
+    }
+    fn init(&self, _: &str) -> anyhow::Result<MachineKeys> {
+        Err(fail(410, "the Fly runner has been retired"))
+    }
+    fn destroy(&self, _: &str) -> anyhow::Result<()> {
+        Err(fail(410, "the Fly runner has been retired"))
+    }
+    fn delete_volume(&self, _: &str) -> anyhow::Result<()> {
+        Err(fail(410, "the Fly runner has been retired"))
+    }
+}
+
 // ---- the copy flip (Stateful) --------------------------------------------------------------------------------
 
 /// the state as it moves to the other copy
@@ -1107,7 +1110,8 @@ impl Runner for NoFabric {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Handed {
     machines: Option<BTreeMap<String, Option<Machine>>>,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// Accepted and dropped on takeover from a pre-retirement blue/green copy; never written on handoff.
+    #[serde(default, skip_serializing)]
     fly_token: String,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "awsKey")]
     aws_key: Option<AwsCredentials>,
@@ -1133,7 +1137,7 @@ impl Stateful for Spawner {
                     .map(|(k, m)| (k.clone(), Some(m.clone())))
                     .collect(),
             ),
-            fly_token: g.token.clone(),
+            fly_token: String::new(),
             aws_key: g.aws_key.clone(),
             fabric: g.fabric_key.clone(),
         })?
@@ -1148,6 +1152,7 @@ impl Stateful for Spawner {
         }
         let h: Handed =
             strict_json(state).map_err(|e| fail(400, format!("the handed state: {e}")))?;
+        let _ = h.fly_token; // intentionally dropped on takeover from a pre-retirement blue/green copy
         let machines: BTreeMap<String, Machine> = h
             .machines
             .unwrap_or_default()
@@ -1159,10 +1164,6 @@ impl Stateful for Spawner {
             let mut g = self.lock();
             g.machines = machines;
             self.save(&g)?;
-            if !h.fly_token.is_empty() {
-                self.fly.configure(&h.fly_token);
-                g.token = h.fly_token.clone();
-            }
             if let (Some(k), Some(aws)) = (&h.aws_key, &self.aws) {
                 aws.configure(k.clone());
                 g.aws_key = Some(k.clone());
@@ -1174,9 +1175,9 @@ impl Stateful for Spawner {
         }
         self.cont.took(id)?;
         log(&format!(
-            "took over {n} machines (Fly token: {}, AWS key: {}); serving",
-            !h.fly_token.is_empty(),
-            h.aws_key.is_some()
+            "took over {n} machines (AWS key: {}, fabric: {}); serving",
+            h.aws_key.is_some(),
+            h.fabric.is_some()
         ));
         Ok(())
     }
@@ -1207,10 +1208,6 @@ struct KillIn {
 pub fn register(s: &Arc<Server>, sp: Arc<Spawner>) {
     let st: Arc<dyn Stateful> = sp.clone();
     let _ = s.state.set(st);
-    let p = sp.clone();
-    handle(s, "POST /fly-token", move |i: SealedIn| {
-        Answer::of(&p.set_fly_token(&i.sealed)?)
-    });
     let p = sp.clone();
     handle(s, "POST /aws-credentials", move |i: SealedIn| {
         Answer::of(&p.set_aws_credentials(&i.sealed)?)

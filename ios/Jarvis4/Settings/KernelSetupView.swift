@@ -259,11 +259,6 @@ struct KernelSetupView: View {
       // the root key signs the setup session's roster with the keys secrets serves with now
       let r = try KernelRoster.replacing(p, role: "secrets", with: derived)
       try await sign(r)
-      // the spawner's Fly token comes with the Recover, as the old core's did (the core store's backup)
-      if let tok = stores.first(where: { $0.name == StoreView.coreStore })?.values["FLY_API_TOKEN"] {
-        busy = "Giving the spawner its Fly token…"
-        try await RouterClient.shared.kernelSpawnerToken(tok, roster: r)
-      }
       LineWitness.saw(derived.signingKey, try? await RouterClient.shared.kernelIdentity(KernelSetup.Anchors(pinned: derived)).state.lineSeq)
       kitText = ""; busy = nil
       await load()

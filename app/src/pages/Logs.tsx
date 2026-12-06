@@ -39,7 +39,7 @@ export function mergeEvents(held: SessionEvent[], got: SessionEvent[]): SessionE
   return out.length > KEEP ? out.slice(out.length - KEEP) : out;
 }
 
-const SOURCES: Record<string, [string, ColorName]> = { supervisor: ["Supervisor", "green"], router: ["Router", "blue"], fly: ["Fly", "amber"] };
+const SOURCES: Record<string, [string, ColorName]> = { supervisor: ["Supervisor", "green"], router: ["Router", "blue"], aws: ["AWS", "amber"], fabric: ["Fabric", "amber"] };
 function SourceTag({ source }: { source?: string }) {
   const s = SOURCES[source || ""];
   return <Badge color={s ? s[1] : "gray"}>{s ? s[0] : source || "—"}</Badge>;

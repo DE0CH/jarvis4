@@ -16,7 +16,7 @@
 //!     stopped machine is never started again: its key pair lived in its memory only (DECISIONS 228), so started again
 //!     it couldn't prove it is the machine its cert names.
 
-use crate::lifecycle::{FlyEvent, LcHandle};
+use crate::lifecycle::LcHandle;
 use crate::router::Router;
 use crate::types::Session;
 use jarvis_go::GoTime;
@@ -79,8 +79,8 @@ pub fn lost_what(state: &str) -> &'static str {
     match state {
         "stopped" => "stopped",
         "suspended" => "was suspended",
-        "failed" => "failed on Fly",
-        "gone" => "is gone from Fly",
+        "failed" => "failed",
+        "gone" => "vanished",
         "released" => "was released on the fabric",
         _ => "was destroyed",
     }
@@ -102,12 +102,9 @@ pub fn lost_text(l: &LostMachine) -> String {
 
 impl Router {
     pub fn lost_loop(self: &Arc<Self>) {
-        if std::env::var("FLY_READ_TOKEN")
-            .unwrap_or_default()
-            .is_empty()
-        {
+        if !crate::awsread::aws_read_on() && !crate::fabricrunner::fabric_enabled() {
             crate::logf!(
-                "[lost] FLY_READ_TOKEN unset: machines stopped outside Jarvis aren't noticed"
+                "[lost] neither AWS read nor fabric configured: machines stopped outside Jarvis aren't noticed"
             );
             return;
         }
@@ -119,15 +116,10 @@ impl Router {
         }
     }
 
-    /// one look at Fly. seen: machine → how many looks in a row found it down (kept between looks)
+    /// one look at AWS and fabric. seen: machine → how many looks in a row found it down (kept between looks)
     pub fn lost_tick(self: &Arc<Self>, seen: &mut BTreeMap<String, i64>) {
-        let ms = match crate::machines::list_fly_machines() {
-            Err(e) => return crate::logf!("[lost] Fly: {e:#}"),
-            Ok(ms) => ms,
-        };
-        let mut state: BTreeMap<String, String> = ms.into_iter().map(|m| (m.id, m.state)).collect();
+        let mut state: BTreeMap<String, String> = BTreeMap::new();
         match crate::awsrunner::list_aws_machines() {
-            // awsrunner.rs: the AWS machines, in the same state words
             Err(e) => return crate::logf!("[lost] AWS: {e:#}"),
             Ok(ins) => state.extend(ins.into_iter().map(|i| (i.id, i.state))),
         }
@@ -178,23 +170,6 @@ impl Router {
         *seen = next;
     }
 
-    /// Fly's newest event that took the machine down (exit, stop, destroy), None when Fly has none
-    pub fn lost_event(&self, machine: &str) -> Option<FlyEvent> {
-        let evs = (self.lc.hooks().fly_events)(machine).ok()?;
-        let mut best: Option<FlyEvent> = None;
-        for e in evs {
-            if !matches!(e.kind.as_str(), "exit" | "stop" | "destroy" | "suspend")
-                && !machine_down(&e.status)
-            {
-                continue;
-            }
-            if best.as_ref().is_none_or(|b| e.timestamp > b.timestamp) {
-                best = Some(e);
-            }
-        }
-        best
-    }
-
     /// what Resume will do for a lost machine, in plain words
     pub fn lost_resume(&self, sid: &str) -> String {
         const GONE: &str = "The machine isn't started again (its keys were in its memory only). ";
@@ -225,23 +200,17 @@ impl Router {
             fly_state: fly_state.into(),
             ..Default::default()
         };
-        if let Some(ev) = self.lost_event(machine) {
-            l.at = GoTime::from_unix_nanos(ev.timestamp as i128 * 1_000_000).utc();
-            l.fly = crate::lifecycle::event_text(&ev);
-        }
-        if l.fly.is_empty() {
-            let fabric_conv = self.st.do_(|d| {
-                d.sessions
-                    .get(sid)
-                    .and_then(|s| s.fabric.as_ref())
-                    .map(|f| f.conversation.clone())
-                    .unwrap_or_default()
-            });
-            if let Some(detail) =
-                crate::fabricrunner::fabric_machine_lost_detail(&fabric_conv, machine)
-            {
-                l.fly = detail;
-            }
+        let fabric_conv = self.st.do_(|d| {
+            d.sessions
+                .get(sid)
+                .and_then(|s| s.fabric.as_ref())
+                .map(|f| f.conversation.clone())
+                .unwrap_or_default()
+        });
+        if let Some(detail) =
+            crate::fabricrunner::fabric_machine_lost_detail(&fabric_conv, machine)
+        {
+            l.fly = detail;
         }
         l.resume = self.lost_resume(sid);
         let msg = lost_text(&l);

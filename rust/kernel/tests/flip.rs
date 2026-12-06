@@ -89,7 +89,7 @@ fn a_copy_flip_keeps_a_live_line() {
         g = k.mv(&g, &mc, &mnz);
         pull(&k, &g).unwrap_or_else(|e| panic!("{e:#}"));
         m1 = k
-            .fly
+            .aws
             .machine(&id)
             .unwrap_or_else(|| panic!("no machine {id}"));
         // the new notarizer holds the old one's sources: the paused source's second successor is refused

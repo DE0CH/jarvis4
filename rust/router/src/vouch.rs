@@ -143,12 +143,13 @@ pub fn scheduled_kind(kind: &str) -> bool {
     matches!(kind, "wakeup" | "cron" | "watch" | "watch-fail")
 }
 
-static RESTORE_MACHINE_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"^[a-z0-9]{1,40}$").unwrap_or_else(|_| unreachable!())); // rust/machine/src/vouch.rs MACHINE_ID_RE
+static RESTORE_MACHINE_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"^(?:i-[0-9a-f]{8,20}|[a-z0-9]{1,40})$").unwrap_or_else(|_| unreachable!())
+}); // rust/machine/src/vouch.rs MACHINE_ID_RE
 
 /// the archived line's machine, as the restoring machine's config check wants it (rust/machine/src/vouch.rs
 /// MACHINE_ID_RE): an old core's cert names it in machine.id; a kernel line's (the spawner's) only in succ,
-/// "fly-<id>", its machine carrying keys and image but no id
+/// "aws-<id>" / "fabric-<id>" / "fly-<id>", its machine carrying keys and image but no id
 pub fn restore_machine_id(cert: &Doc) -> Result<String> {
     #[derive(Deserialize, Default)]
     #[serde(default)]
@@ -168,7 +169,13 @@ pub fn restore_machine_id(cert: &Doc) -> Result<String> {
         .ok_or_else(|| anyhow!("the cert names no machine"))?;
     let mut id = c.machine.map(|m| m.id).unwrap_or_default();
     if id.is_empty() {
-        id = c.succ.strip_prefix("fly-").unwrap_or(&c.succ).to_string();
+        id = c
+            .succ
+            .strip_prefix("aws-")
+            .or_else(|| c.succ.strip_prefix("fabric-"))
+            .or_else(|| c.succ.strip_prefix("fly-"))
+            .unwrap_or(&c.succ)
+            .to_string();
     }
     if !RESTORE_MACHINE_RE.is_match(&id) {
         return Err(anyhow!(

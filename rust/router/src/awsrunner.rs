@@ -36,33 +36,34 @@ pub struct RunnerOption {
 /// resolvers); offered again with sandboxd aviary-15f22fb9c7fd, checked on the fabric replica (aviary
 /// testing/fabric-replica: egress by name, pause, freeze and thaw).
 pub fn session_runners() -> Vec<RunnerOption> {
-    let mut out = vec![
-        RunnerOption {
-            id: "aws",
-            label: "AWS",
-        },
-        RunnerOption {
-            id: "fly",
-            label: "Fly",
-        },
-    ];
+    let mut out = Vec::new();
     if crate::fabricrunner::fabric_enabled() {
         out.push(RunnerOption {
             id: "fabric",
             label: "Fabric (gVisor)",
         });
     }
+    out.push(RunnerOption {
+        id: "aws",
+        label: "AWS",
+    });
     out
 }
 
 pub fn valid_runner(id: &str) -> bool {
-    id == "aws" || id == "fly" || (id == "fabric" && crate::fabricrunner::fabric_enabled())
+    id == "aws" || (id == "fabric" && crate::fabricrunner::fabric_enabled())
 }
 
-/// DEFAULT_RUNNER, else fly
+/// DEFAULT_RUNNER, else fabric when enabled, else aws
 pub fn default_runner() -> String {
     let v = std::env::var("DEFAULT_RUNNER").unwrap_or_default();
-    if valid_runner(&v) { v } else { "fly".into() }
+    if valid_runner(&v) {
+        v
+    } else if crate::fabricrunner::fabric_enabled() {
+        "fabric".into()
+    } else {
+        "aws".into()
+    }
 }
 
 /// the regions the spawner starts instances in (the router's session regions for the aws runner)
@@ -83,7 +84,6 @@ pub fn runner_label(runner: &str) -> &'static str {
     match runner {
         "aws" => "AWS",
         "fabric" => "the fabric",
-        "fly" => "Fly",
         _ => "its runner",
     }
 }
@@ -157,9 +157,19 @@ pub fn used_wg_addresses(d: &Persisted) -> BTreeSet<String> {
 }
 
 /// WG_AWS_GATEWAYS as the spawner's peers
+#[cfg(test)]
+pub static AWS_GATEWAYS_OVERRIDE: Mutex<Option<String>> = Mutex::new(None);
+
 pub fn aws_gateways() -> Result<Vec<WgPeer>> {
-    let out: Vec<WgPeer> = std::env::var("WG_AWS_GATEWAYS")
-        .unwrap_or_default()
+    #[cfg(test)]
+    let raw = AWS_GATEWAYS_OVERRIDE
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or_else(|| std::env::var("WG_AWS_GATEWAYS").unwrap_or_default());
+    #[cfg(not(test))]
+    let raw = std::env::var("WG_AWS_GATEWAYS").unwrap_or_default();
+    let out: Vec<WgPeer> = raw
         .split(',')
         .filter_map(|p| {
             let (k, a) = p.trim().split_once('@')?;
@@ -228,8 +238,18 @@ pub fn aws_region_of_instance(id: &str) -> String {
 /// the tag a session instance carries: the source it runs
 pub const SOURCE_TAG: &str = "jarvis4_source";
 
+/// AWS session instances from EC2 (tests swap it)
+pub type ListAwsFn = fn() -> Result<Vec<Instance>>;
+
+pub static LIST_AWS_MACHINES: std::sync::RwLock<ListAwsFn> =
+    std::sync::RwLock::new(list_aws_machines_live);
+
 /// every session instance EC2 lists (empty when the router has no AWS key: no AWS machines)
 pub fn list_aws_machines() -> Result<Vec<Instance>> {
+    (*LIST_AWS_MACHINES.read().unwrap_or_else(|e| e.into_inner()))()
+}
+
+fn list_aws_machines_live() -> Result<Vec<Instance>> {
     if !crate::awsread::aws_read_on() {
         return Ok(vec![]);
     }
