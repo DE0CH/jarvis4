@@ -74,10 +74,14 @@ const AWS_INSTANCE_RATES: &[(&str, &[(&str, f64)])] = &[
             ("r7i.8xlarge", 2.5536),
         ],
     ),
-    // the fabric's hosts and its AMI builder (Price List API, read 2026-11-20)
+    // the fabric's hosts and its AMI builder (Price List API, read 2026-11-20 & 2026-12-06)
     (
         AWS_FABRIC_REGION,
-        &[("t3.large", 0.096), ("m7i.xlarge", 0.2415)],
+        &[
+            ("t3.large", 0.096),
+            ("m7i.xlarge", 0.2415),
+            ("m6id.xlarge", 0.2856),
+        ],
     ),
 ];
 
@@ -138,7 +142,10 @@ pub fn aws_storage_rate(region: &str) -> (f64, f64) {
 
 /// USD/h estimate for Spot instances (conservative upper bound over observed Spot history; Cost Explorer reconciles
 /// exact billed spend every 6 h).
-const AWS_SPOT_RATES: &[(&str, &[(&str, f64)])] = &[(AWS_FABRIC_REGION, &[("m7i.xlarge", 0.105)])];
+const AWS_SPOT_RATES: &[(&str, &[(&str, f64)])] = &[(
+    AWS_FABRIC_REGION,
+    &[("m7i.xlarge", 0.105), ("m6id.xlarge", 0.11)],
+)];
 
 pub fn aws_instance_rate_for(region: &str, typ: &str, spot: bool) -> (f64, bool) {
     if spot {

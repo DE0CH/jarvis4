@@ -1130,11 +1130,9 @@ impl Router {
                 // sandbox that vanished before a pause snapshot): recover via kernel_resume_lost
                 // rather than trying to thaw/snapshot a non-existent sandbox.
                 let now = GoTime::now().utc();
-                let detail = crate::fabricrunner::fabric_machine_lost_detail(
-                    &f.conversation,
-                    &s.machine_id,
-                )
-                .unwrap_or_default();
+                let detail =
+                    crate::fabricrunner::fabric_machine_lost_detail(&f.conversation, &s.machine_id)
+                        .unwrap_or_default();
                 let resume_text = r.lost_resume(&id);
                 if let Some(x) = r.st.do_(|d| {
                     let x = d.sessions.get_mut(&id)?;

@@ -19,6 +19,12 @@
       "Resource": "arn:aws:s3:::jarvis4-fabric-images-795109470764/frozen/*"
     },
     {
+      "Sid": "FrozenImagesExpress",
+      "Effect": "Allow",
+      "Action": "s3express:CreateSession",
+      "Resource": "arn:aws:s3express:eu-central-1:795109470764:bucket/jarvis4-fabric-freeze--euc1-az2--x-s3"
+    },
+    {
       "Sid": "UnusedImages",
       "Effect": "Allow",
       "Action": "s3:DeleteObject",

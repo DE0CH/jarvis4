@@ -159,6 +159,25 @@ fn url() -> Result<String, String> {
     Ok(format!("{}/api/time-machine", base.trim_end_matches('/')))
 }
 
+/// Outcome of inspecting `GET /api/time-machine` after a `POST /api/time-machine` whose connection was cut by the
+/// freeze/thaw transition.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PostRecovery {
+    Frozen,
+    Back(String),
+    NotFrozen,
+}
+
+#[must_use]
+pub fn classify_post_recovery(body: &str) -> PostRecovery {
+    let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    match (v["frozen"].as_bool(), v["why"].as_str()) {
+        (Some(true), _) => PostRecovery::Frozen,
+        (Some(false), Some(why)) if !why.is_empty() => PostRecovery::Back(why.to_owned()),
+        _ => PostRecovery::NotFrozen,
+    }
+}
+
 /// # Errors
 /// The arguments, or the router refusing the freeze.
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
@@ -172,10 +191,46 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     if let Some(gh) = parsed.github {
         body["github"] = gh;
     }
-    let answer = crate::call("POST", &url, Some(&body))?;
-    let v: Value = serde_json::from_str(&answer).unwrap_or(Value::Null);
-    if v["frozen"].as_bool() != Some(true) {
-        return Err(v["error"].as_str().map_or(answer.clone(), str::to_owned));
+    let t0 = Instant::now();
+    // If the sandbox froze before the HTTP 202 reply finished traversing the proxy, POST fails on thaw with a
+    // connection reset (or a non-JSON proxy error). Check GET /api/time-machine before treating it as an error so
+    // `time-machine` exits 0 instead of 1 when the freeze actually succeeded.
+    let post_res = crate::call("POST", &url, Some(&body));
+    let mut confirmed_frozen = false;
+    let mut post_err: Option<String> = None;
+    match post_res {
+        Ok(answer) => {
+            let v: Value = serde_json::from_str(&answer).unwrap_or(Value::Null);
+            if v["frozen"].as_bool() == Some(true) {
+                confirmed_frozen = true;
+            } else if let Some(err) = v["error"].as_str() {
+                return Err(err.to_owned());
+            } else {
+                post_err = Some(answer);
+            }
+        }
+        Err(e) => post_err = Some(e),
+    }
+    if !confirmed_frozen {
+        for _ in 0..10 {
+            if let Ok(get_body) = crate::call("GET", &url, None) {
+                match classify_post_recovery(&get_body) {
+                    PostRecovery::Frozen => {
+                        confirmed_frozen = true;
+                        break;
+                    }
+                    PostRecovery::Back(why) => {
+                        println!("Back after {}: {why}.", human(t0.elapsed()));
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    PostRecovery::NotFrozen => {}
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    }
+    if !confirmed_frozen {
+        return Err(post_err.unwrap_or_else(|| "time-machine freeze did not take effect".into()));
     }
     match parsed.github_label {
         Some(lbl) => eprintln!(
@@ -187,7 +242,6 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             human(Duration::from_secs(parsed.secs))
         ),
     }
-    let t0 = Instant::now();
     loop {
         // frozen with the sandbox in between; a call cut by the thaw is asked again
         std::thread::sleep(Duration::from_secs(2));
@@ -261,6 +315,23 @@ mod tests {
         // a cut connection or a proxy answering garbage while the sandbox thaws
         assert_eq!(read_wait(""), Wait::Frozen);
         assert_eq!(read_wait("<html>"), Wait::Frozen);
+    }
+
+    #[test]
+    fn post_recovery_distinguishes_frozen_back_and_not_frozen() {
+        assert_eq!(
+            classify_post_recovery(r#"{"frozen":true,"since":"x"}"#),
+            PostRecovery::Frozen
+        );
+        assert_eq!(
+            classify_post_recovery(r#"{"frozen":false,"why":"the time","back":"t"}"#),
+            PostRecovery::Back("the time".into())
+        );
+        assert_eq!(
+            classify_post_recovery(r#"{"frozen":false}"#),
+            PostRecovery::NotFrozen
+        );
+        assert_eq!(classify_post_recovery("bad json"), PostRecovery::NotFrozen);
     }
 
     #[test]

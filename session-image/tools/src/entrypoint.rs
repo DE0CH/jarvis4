@@ -152,6 +152,54 @@ fn git(args: &[&str]) -> std::io::Result<std::process::Output> {
     Command::new("git").args(args).stdin(Stdio::null()).output()
 }
 
+/// Seed `dir` from an image-baked copy at `<seed_root>/<name>` (when `<seed_root>/<name>/.git` exists), pointing
+/// `origin` at `url` and fast-forwarding from any locally delivered bundle. Returns `true` when seeded.
+pub fn seed_repo_from_image(
+    seed_root: &Path,
+    name: &str,
+    url: &str,
+    dir: &Path,
+    bundle: &Path,
+) -> bool {
+    let baked = seed_root.join(name);
+    if !baked.join(".git").is_dir() {
+        return false;
+    }
+    say(&format!(
+        "seeding {name} from baked image {}",
+        baked.display()
+    ));
+    let status = Command::new("cp")
+        .args(["-a"])
+        .arg(&baked)
+        .arg(dir)
+        .stdin(Stdio::null())
+        .status();
+    if !status.is_ok_and(|s| s.success()) {
+        let _ = fs::remove_dir_all(dir);
+        say(&format!(
+            "WARN seeding {name} from {} failed; falling back to bundle",
+            baked.display()
+        ));
+        return false;
+    }
+    let d = dir.to_string_lossy();
+    let _ = git(&["-C", &d, "remote", "set-url", "origin", url]);
+    if nonempty(bundle) {
+        let b = bundle.to_string_lossy();
+        let _ = git(&[
+            "-C",
+            &d,
+            "fetch",
+            "-q",
+            &b,
+            "+refs/heads/*:refs/remotes/origin/*",
+        ]);
+        let _ = git(&["-C", &d, "merge", "-q", "--ff-only", "origin/main"]);
+    }
+    true
+}
+
 fn clone_repos(ws: &Path, delivery: &Path) {
     let repos = env("SESSION_REPOS");
     if repos.is_empty() {
@@ -168,6 +216,9 @@ fn clone_repos(ws: &Path, delivery: &Path) {
             continue;
         }
         let bundle = delivery.join("repos").join(format!("{name}.bundle"));
+        if seed_repo_from_image(Path::new("/opt"), &name, url, &dir, &bundle) {
+            continue;
+        }
         if !nonempty(&bundle)
             && !env("SESSION_API_TOKEN").is_empty()
             && !env("JARVIS_URL").is_empty()
@@ -410,5 +461,69 @@ mod tests {
         assert_eq!(working_dir(ws, &[ws.join("r")]), ws.join("r"));
         assert_eq!(working_dir(ws, &[]), ws);
         assert_eq!(working_dir(ws, &[ws.join("a"), ws.join("b")]), ws);
+    }
+
+    #[test]
+    fn seed_repo_from_image_copies_baked_git_repo_and_sets_origin() {
+        let tmp = std::env::temp_dir().join(format!("jarvis-seed-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let seed_root = tmp.join("opt");
+        let baked = seed_root.join("claude-env");
+        fs::create_dir_all(&baked).unwrap();
+        assert!(
+            git(&["-C", &baked.to_string_lossy(), "init", "-q"])
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(
+            git(&[
+                "-C",
+                &baked.to_string_lossy(),
+                "remote",
+                "add",
+                "origin",
+                "https://old.example/x.git"
+            ])
+            .unwrap()
+            .status
+            .success()
+        );
+        fs::write(baked.join("AGENTS.md"), "rules").unwrap();
+
+        let dst = tmp.join("ws/claude-env");
+        fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        let no_bundle = tmp.join("none.bundle");
+        assert!(seed_repo_from_image(
+            &seed_root,
+            "claude-env",
+            "https://example.test/DE0CH/demo-env.git",
+            &dst,
+            &no_bundle
+        ));
+        assert!(dst.join(".git").is_dir());
+        assert_eq!(fs::read_to_string(dst.join("AGENTS.md")).unwrap(), "rules");
+        let origin = git(&[
+            "-C",
+            &dst.to_string_lossy(),
+            "config",
+            "--get",
+            "remote.origin.url",
+        ])
+        .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&origin.stdout).trim(),
+            "https://example.test/DE0CH/demo-env.git"
+        );
+
+        // Absent baked repo returns false without touching dst.
+        assert!(!seed_repo_from_image(
+            &seed_root,
+            "other-repo",
+            "https://github.com/DE0CH/other.git",
+            &tmp.join("ws/other"),
+            &no_bundle
+        ));
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

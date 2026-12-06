@@ -52,6 +52,16 @@ pub struct TimeMachine {
     /// when it was running again (the command's answer)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub back: Option<GoTime>,
+    /// live thaw phase reported by hermit while waking ("starting", "host", "creating", "supervisor", …); "" when idle
+    #[serde(skip_serializing_if = "String::is_empty", default)]
+    pub phase: String,
+    /// when the current thaw began; cleared once back or on failure
+    #[serde(
+        rename = "wakingSince",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub waking_since: Option<GoTime>,
 }
 
 pub const TIME_MACHINE_MAX: Duration = Duration::from_secs(30 * 24 * 3600);
@@ -403,13 +413,14 @@ impl Router {
         self.freeze_with(sid, None, None)
     }
 
-    /// freeze a fabric session with an optional duration and optional GitHub CI wake condition
-    pub fn freeze_with(
+    /// Validate and mark a fabric session frozen in router state, returning `(tm, conv, hermit_body)` so callers can
+    /// either call hermit synchronously (`freeze_with`) or reply HTTP 202 to the sandbox before freezing (`POST /m/api/time-machine`).
+    fn prepare_freeze(
         &self,
         sid: &str,
         d: Option<Duration>,
         github: Option<GithubWait>,
-    ) -> Result<TimeMachine> {
+    ) -> Result<(TimeMachine, String, Value)> {
         if !crate::fabricrunner::fabric_enabled() {
             return Err(anyhow!(
                 "the time machine needs the fabric, and this router has none"
@@ -458,23 +469,16 @@ impl Router {
             Some(u) => json!({"until": u.rfc3339_nano()}),
             None => json!({}),
         };
-        let (code, b) = hermit_call(
-            "POST",
-            &format!("/v1/conversations/{conv}/sandbox/freeze"),
-            Some(&body),
-        )?;
-        if code / 100 != 2 {
-            return Err(anyhow!(
-                "the fabric would not freeze it: HTTP {code} {}",
-                String::from_utf8_lossy(&b).trim()
-            ));
-        }
         let tm = TimeMachine {
             since: GoTime::now().utc(),
             until,
             github,
             ..Default::default()
         };
+        Ok((tm, conv, body))
+    }
+
+    fn record_frozen(&self, sid: &str, tm: &TimeMachine) {
         self.st.do_(|p| {
             if let Some(s) = p.sessions.get_mut(sid)
                 && s.state == "started"
@@ -491,7 +495,119 @@ impl Router {
             Some(u) => crate::logf!("[time-machine] {sid} frozen until {}", u.rfc3339()),
             None => crate::logf!("[time-machine] {sid} frozen (idle)"),
         }
+    }
+
+    pub(crate) fn revert_failed_freeze(&self, sid: &str, err: &str) {
+        let now = GoTime::now().utc();
+        self.st.do_(|p| {
+            if let Some(s) = p.sessions.get_mut(sid)
+                && s.state == "frozen"
+            {
+                s.state = "started".into();
+                s.waiting.clear();
+                if let Some(tm) = s.time_machine.as_mut()
+                    && tm.back.is_none()
+                {
+                    tm.why = format!("freeze failed: {err}");
+                    tm.back = Some(now);
+                    tm.phase.clear();
+                    tm.waking_since = None;
+                }
+            }
+        });
+        crate::logf!("[time-machine] {sid} deferred freeze failed: {err}");
+    }
+
+    /// freeze a fabric session with an optional duration and optional GitHub CI wake condition
+    pub fn freeze_with(
+        &self,
+        sid: &str,
+        d: Option<Duration>,
+        github: Option<GithubWait>,
+    ) -> Result<TimeMachine> {
+        let (tm, conv, body) = self.prepare_freeze(sid, d, github)?;
+        let (code, b) = hermit_call(
+            "POST",
+            &format!("/v1/conversations/{conv}/sandbox/freeze"),
+            Some(&body),
+        )?;
+        if code / 100 != 2 {
+            return Err(anyhow!(
+                "the fabric would not freeze it: HTTP {code} {}",
+                String::from_utf8_lossy(&b).trim()
+            ));
+        }
+        self.record_frozen(sid, &tm);
         Ok(tm)
+    }
+
+    /// Freeze initiated by `time-machine` inside the sandbox: records `frozen` immediately so the HTTP 202 response
+    /// flushes back to the CLI before hermit suspends the sandbox's TCP connection (preventing spurious exit-1 on thaw).
+    pub fn freeze_from_machine(
+        self: &Arc<Self>,
+        sid: &str,
+        d: Duration,
+        github: Option<GithubWait>,
+    ) -> Result<TimeMachine> {
+        #[cfg(test)]
+        {
+            self.freeze_with(sid, Some(d), github)
+        }
+        #[cfg(not(test))]
+        {
+            let (tm, conv, body) = self.prepare_freeze(sid, Some(d), github)?;
+            self.record_frozen(sid, &tm);
+            let r = self.clone();
+            let sid = sid.to_string();
+            std::thread::spawn(move || {
+                // Give the HTTP 202 reply time to flush through m-gateway and WireGuard to the CLI before pausing.
+                std::thread::sleep(Duration::from_millis(250));
+                match hermit_call(
+                    "POST",
+                    &format!("/v1/conversations/{conv}/sandbox/freeze"),
+                    Some(&body),
+                ) {
+                    Ok((code, _)) if code / 100 == 2 => {}
+                    Ok((code, b)) => r.revert_failed_freeze(
+                        &sid,
+                        &format!("HTTP {code} {}", String::from_utf8_lossy(&b).trim()),
+                    ),
+                    Err(e) => r.revert_failed_freeze(&sid, &format!("{e:#}")),
+                }
+            });
+            Ok(tm)
+        }
+    }
+
+    fn set_thaw_phase(&self, sid: &str, phase: &str) {
+        let waiting = thaw_phase_waiting(phase);
+        let phase_val = if phase.is_empty() { "starting" } else { phase };
+        let now = GoTime::now().utc();
+        self.st.do_(|p| {
+            if let Some(s) = p.sessions.get_mut(sid)
+                && s.state == "frozen"
+            {
+                s.waiting = waiting.clone();
+                if let Some(tm) = s.time_machine.as_mut() {
+                    tm.phase = phase_val.to_string();
+                    if tm.waking_since.is_none() {
+                        tm.waking_since = Some(now);
+                    }
+                }
+            }
+        });
+    }
+
+    fn clear_thaw_phase(&self, sid: &str) {
+        self.st.do_(|p| {
+            if let Some(s) = p.sessions.get_mut(sid) {
+                s.waiting.clear();
+                if let Some(tm) = s.time_machine.as_mut() {
+                    tm.phase.clear();
+                    tm.waking_since = None;
+                }
+            }
+        });
     }
 
     /// Start thawing a frozen session in the background under the distributed `"thawing"` job lock.
@@ -509,12 +625,19 @@ impl Router {
                 return Err(e);
             }
         };
+        let now = GoTime::now().utc();
         self.st.do_(|p| {
             if let Some(s) = p.sessions.get_mut(sid)
                 && s.state == "frozen"
             {
                 s.waiting = thaw_phase_waiting("");
                 s.error.clear();
+                if let Some(tm) = s.time_machine.as_mut() {
+                    tm.phase = "starting".into();
+                    if tm.waking_since.is_none() {
+                        tm.waking_since = Some(now);
+                    }
+                }
             }
         });
         let r = self.clone();
@@ -529,11 +652,8 @@ impl Router {
                     // Release the "thawing" lock before starting recovery from the session's
                     // persistent fabric files so Resume works in one tap on kernel lines.
                     drop(done.take());
-                    let is_kernel = r.st.read(|p| {
-                        p.sessions
-                            .get(&sid)
-                            .is_some_and(|s| s.kernel.is_some())
-                    });
+                    let is_kernel =
+                        r.st.read(|p| p.sessions.get(&sid).is_some_and(|s| s.kernel.is_some()));
                     if is_kernel && let Err(re) = r.resume(&sid, false) {
                         crate::logf!("[time-machine] {sid}: recovery resume failed: {re:#}");
                     }
@@ -545,6 +665,10 @@ impl Router {
                     {
                         s.waiting.clear();
                         s.error = format!("thaw failed: {e}");
+                        if let Some(tm) = s.time_machine.as_mut() {
+                            tm.phase.clear();
+                            tm.waking_since = None;
+                        }
                     }
                 });
             }
@@ -573,12 +697,12 @@ impl Router {
             return Ok(());
         }
         crate::logf!("[time-machine] {sid} thawing ({why})");
-        self.set_waiting(sid, &thaw_phase_waiting(""));
+        self.set_thaw_phase(sid, "");
         let res = thaw_sandbox_progress(&conv, THAW_WAIT_MAX, Duration::from_secs(3), |phase| {
-            self.set_waiting(sid, &thaw_phase_waiting(phase));
+            self.set_thaw_phase(sid, phase);
         });
         if let Err(e) = res {
-            self.set_waiting(sid, "");
+            self.clear_thaw_phase(sid);
             return Err(e);
         }
         self.back(sid, why);
@@ -620,11 +744,13 @@ impl Router {
                     });
                 }
             }
-            if let Some(tm) = s.time_machine.as_mut()
-                && tm.back.is_none()
-            {
-                tm.why = why.to_string();
-                tm.back = Some(now);
+            if let Some(tm) = s.time_machine.as_mut() {
+                tm.phase.clear();
+                tm.waking_since = None;
+                if tm.back.is_none() {
+                    tm.why = why.to_string();
+                    tm.back = Some(now);
+                }
             }
         });
         crate::logf!("[time-machine] {sid} back ({why})");
@@ -660,10 +786,8 @@ impl Router {
             Some(d) => format!(
                 "its frozen sandbox is gone from the fabric ({d}); Resume starts it from its files"
             ),
-            None => {
-                "its frozen sandbox is gone from the fabric (Resume starts it from its files)"
-                    .into()
-            }
+            None => "its frozen sandbox is gone from the fabric (Resume starts it from its files)"
+                .into(),
         };
         self.st.do_(|p| {
             let Some(s) = p.sessions.get_mut(sid) else {
@@ -729,7 +853,7 @@ impl Router {
                 _ => {
                     if st == "starting" {
                         // hermit is already thawing (either from until or manual wake): surface its phase in the UI
-                        self.set_waiting(&id, &thaw_phase_waiting(&phase));
+                        self.set_thaw_phase(&id, &phase);
                         continue;
                     }
                     // Safety net: if `until` passed >30s ago and hermit still lists the sandbox as `frozen`, ask hermit
@@ -816,7 +940,7 @@ pub fn register_time_machine(reg: &mut Registrar) {
             return write_json(w, 400, &json!({"error": "a body {seconds, github?}"}));
         };
         let d = Duration::from_secs(u64::try_from(input.seconds).unwrap_or(0));
-        match r.freeze_with(&sid, Some(d), input.github) {
+        match r.freeze_from_machine(&sid, d, input.github) {
             Ok(tm) => write_json(
                 w,
                 202,

@@ -476,6 +476,13 @@ fn idle_autopilot_freezes_fabric_and_spot_budget_rates() {
     let (od, ok1) = aws_instance_rate(AWS_FABRIC_REGION, "m7i.xlarge");
     let (sp, ok2) = aws_instance_rate_for(AWS_FABRIC_REGION, "m7i.xlarge", true);
     assert!(ok1 && ok2 && sp < od * 0.5, "spot={sp} od={od}");
+
+    let (od_nvme, ok3) = aws_instance_rate(AWS_FABRIC_REGION, "m6id.xlarge");
+    let (sp_nvme, ok4) = aws_instance_rate_for(AWS_FABRIC_REGION, "m6id.xlarge", true);
+    assert!(
+        ok3 && ok4 && sp_nvme < od_nvme * 0.5,
+        "m6id spot={sp_nvme} od={od_nvme}"
+    );
 }
 
 #[test]
@@ -644,4 +651,40 @@ fn thaw_async_404_marks_frozen_session_lost_instead_of_wedging() {
         })
     });
     assert!(r.frozen_conversation("s404").is_none());
+}
+
+#[test]
+fn frozen_tick_records_thaw_phase_and_revert_restores_started() {
+    let _s = serial();
+    let _f = FakeHermit::install("starting");
+    let r = new_test_router();
+    fabric_session(&r, "sPh", "x13");
+    r.st.do_(|d| {
+        if let Some(s) = d.sessions.get_mut("sPh") {
+            s.state = "frozen".into();
+            s.time_machine = Some(TimeMachine {
+                since: GoTime::now(),
+                ..Default::default()
+            });
+        }
+    });
+    r.frozen_tick();
+    let tm = r.st.read(|d| {
+        d.sessions
+            .get("sPh")
+            .and_then(|s| s.time_machine.clone())
+            .expect("time_machine")
+    });
+    assert_eq!(tm.phase, "starting");
+    assert!(tm.waking_since.is_some());
+
+    r.revert_failed_freeze("sPh", "HTTP 500 boom");
+    let s =
+        r.st.read(|d| d.sessions.get("sPh").cloned().expect("session"));
+    assert_eq!(s.state, "started");
+    let tm = s.time_machine.expect("time_machine");
+    assert!(tm.why.contains("freeze failed: HTTP 500 boom"));
+    assert!(tm.phase.is_empty());
+    assert!(tm.waking_since.is_none());
+    assert!(tm.back.is_some());
 }

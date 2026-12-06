@@ -305,10 +305,16 @@ impl Router {
                         o.insert("state".into(), json!(s.state));
                         o.insert("model".into(), json!(s.model));
                         o.insert("harness".into(), json!(s.harness));
-                        if s.state == "frozen"
-                            && let Some(tm) = &s.time_machine
-                        {
-                            o.insert("timeMachine".into(), json!(tm));
+                        if s.state == "frozen" {
+                            if let Some(tm) = &s.time_machine {
+                                o.insert("timeMachine".into(), json!(tm));
+                            }
+                            if let Some(b) = self.ops.busy_of(&s.id) {
+                                o.insert("busy".into(), json!(b.kind));
+                            }
+                            if !s.waiting.is_empty() {
+                                o.insert("waiting".into(), json!(s.waiting));
+                            }
                         }
                         if s.state != "started" || s.machine_id.is_empty() {
                             return Value::Object(o);
