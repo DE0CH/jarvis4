@@ -215,7 +215,7 @@ check(spk != nil, "the spawner's identity is the root key's roster's")
 let foreign = KernelRoster.Roster(copy: "blue", members: [KernelRoster.Member(role: "spawner", signingKey: derived.signingKey, agreementKey: derived.agreementKey)])
 check(throwsErr { _ = try KernelSetup.component(spDoc, role: "spawner", roster: foreign) }, "…not against a roster naming other keys")
 if let spk {
-  let creds = try! JSONSerialization.data(withJSONObject: ["accessKeyId": "AKIATEST", "secretAccessKey": "secret-test"])
+  let creds = try! JSONSerialization.data(withJSONObject: ["AWS_ACCESS_KEY_ID": "AKIATEST", "AWS_SECRET_ACCESS_KEY": "secret-test"])
   let sealed = try! CoreCrypto.seal(creds, to: spk.agreementKey, info: "jarvis4/aws-credentials")
   let (code, body) = call(spawner, "/aws-credentials", ["sealed": sealed])
   check(code == 200 && String(decoding: body, as: UTF8.self).contains("aws-key-set"), "the spawner opens the AWS credentials the app sealed to it")
