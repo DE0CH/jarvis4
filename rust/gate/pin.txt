@@ -1,1 +1,1 @@
-194fce611b0602f9f865ac4c290cdbb3ed9e1c87114f3ebea11081c132cb24c2 https://github.com/DE0CH/jarvis4/releases/download/gate-d5e50da87a21/gate-x86_64-linux
+194fce611b0602f9f865ac4c290cdbb3ed9e1c87114f3ebea11081c132cb24c2 https://github.com/DE0CH/jarvis4/releases/download/gate-03c0f7a43c28/gate-x86_64-linux
