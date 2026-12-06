@@ -22,12 +22,41 @@ use serde_json::{Value, json};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-/// the only image a fabric machine runs, pinned by digest
+/// the default public image a fabric machine runs, pinned by digest
 pub const FABRIC_REPO: &str = "ghcr.io/de0ch/jarvis4-session-fabric";
+
+/// extra comma-separated fabric image repos (e.g. a private child image layered on top of FABRIC_REPO)
+pub const FABRIC_EXTRA_REPOS_ENV: &str = "KERNEL_FABRIC_EXTRA_REPOS";
+
+/// all fabric image repos this spawner accepts (FABRIC_REPO plus any configured in KERNEL_FABRIC_EXTRA_REPOS)
+pub fn fabric_repos() -> Vec<String> {
+    let mut out = vec![FABRIC_REPO.to_string()];
+    if let Ok(extra) = std::env::var(FABRIC_EXTRA_REPOS_ENV) {
+        for r in extra.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if !out.iter().any(|x| x == r) {
+                out.push(r.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// the digest of a fabric image reference against REPOS, "" for any other reference
+pub fn fabric_image_digest_for(r: &str, repos: &[&str]) -> String {
+    for repo in repos {
+        let d = pinned_digest(repo, r);
+        if !d.is_empty() {
+            return d;
+        }
+    }
+    String::new()
+}
 
 /// the digest of a fabric image reference, "" for any other reference
 pub fn fabric_image_digest(r: &str) -> String {
-    pinned_digest(FABRIC_REPO, r)
+    let repos = fabric_repos();
+    let refs: Vec<&str> = repos.iter().map(String::as_str).collect();
+    fabric_image_digest_for(r, &refs)
 }
 
 /// hermit's pair tokens for the callers magpie (a conversation's sandbox) and admin (a sandbox's console, its forced

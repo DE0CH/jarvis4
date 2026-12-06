@@ -628,9 +628,10 @@ impl Spawner {
             _ => return Err(fail(400, "runner: aws or fabric")),
         };
         if machine_image_digest(&i.runner, &content.image).is_empty() {
+            let fabric_want = fabric::fabric_repos().join(" or ");
             let want = match i.runner.as_str() {
-                "fabric" => fabric::FABRIC_REPO.to_string(),
-                _ => format!("{} or {}", fabric::FABRIC_REPO, SESSION_REPO),
+                "fabric" => fabric_want,
+                _ => format!("{fabric_want} or {SESSION_REPO}"),
             };
             return Err(fail(
                 400,

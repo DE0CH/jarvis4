@@ -41,7 +41,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: notary-blue, namespace: jarvis4-kernel }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: notary, color: blue } }
   template:
@@ -81,7 +81,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: notarizer-blue, namespace: jarvis4-kernel }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: notarizer, color: blue } }
   template:
@@ -113,7 +113,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: mover-blue, namespace: jarvis4-kernel }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: mover, color: blue } }
   template:
@@ -145,7 +145,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: merger-blue, namespace: jarvis4-kernel }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: merger, color: blue } }
   template:
@@ -185,7 +185,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: spawner-blue, namespace: jarvis4-kernel }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: spawner, color: blue } }
   template:
@@ -195,10 +195,10 @@ spec:
       enableServiceLinks: false
       containers:
         - name: spawner
-          image: ghcr.io/de0ch/jarvis4-kernel:sha-85af92a7805d@sha256:2f912694f4189e938128faae942c72e22ccf4cc6ff1b9e47da06004722dd75eb
+          image: ghcr.io/de0ch/jarvis4-kernel:sha-90badf03fab1@sha256:ea8f58d5b30c976d5f5cf4916668bd0df91b772472d50e2e61a9395fdcf24bff
           command: ["/kernel/spawner"]
           ports: [{ containerPort: 8080 }]
-          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }, { name: KERNEL_DATA, value: /data }, { name: KERNEL_AWS_MACHINE_URL, value: "http://10.99.0.1:8081,http://10.99.0.2:8081" }, { name: KERNEL_FABRIC_HERMIT_URL, value: "http://hermit.jarvis4-fabric.svc.cluster.local" }, { name: KERNEL_FABRIC_MACHINE_URL, value: "http://10.204.1.1:3128" }]
+          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }, { name: KERNEL_DATA, value: /data }, { name: KERNEL_AWS_MACHINE_URL, value: "http://10.99.0.1:8081,http://10.99.0.2:8081" }, { name: KERNEL_FABRIC_HERMIT_URL, value: "http://hermit.jarvis4-fabric.svc.cluster.local" }, { name: KERNEL_FABRIC_MACHINE_URL, value: "http://10.204.1.1:3128" }, { name: KERNEL_FABRIC_EXTRA_REPOS, value: "ghcr.io/de0ch/claude-env-fabric" }]
           volumeMounts: [{ name: data, mountPath: /data }]
           readinessProbe: { httpGet: { path: /identity, port: 8080 }, periodSeconds: 5 }
           resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 96Mi } }
@@ -217,7 +217,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: identity-blue, namespace: jarvis4-kernel }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: identity, color: blue } }
   template:
@@ -249,7 +249,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: gullible-blue, namespace: jarvis4-kernel }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: gullible, color: blue } }
   template:
@@ -281,7 +281,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: minter-blue, namespace: jarvis4-kernel }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: minter, color: blue } }
   template:
@@ -313,7 +313,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: secrets-blue, namespace: jarvis4-kernel }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: secrets, color: blue } }
   template:
@@ -353,7 +353,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: notary-green, namespace: jarvis4-kernel }
 spec:
-  replicas: 1
+  replicas: 0
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: notary, color: green } }
   template:
@@ -393,7 +393,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: notarizer-green, namespace: jarvis4-kernel }
 spec:
-  replicas: 1
+  replicas: 0
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: notarizer, color: green } }
   template:
@@ -425,7 +425,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: mover-green, namespace: jarvis4-kernel }
 spec:
-  replicas: 1
+  replicas: 0
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: mover, color: green } }
   template:
@@ -457,7 +457,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: merger-green, namespace: jarvis4-kernel }
 spec:
-  replicas: 1
+  replicas: 0
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: merger, color: green } }
   template:
@@ -497,7 +497,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: spawner-green, namespace: jarvis4-kernel }
 spec:
-  replicas: 1
+  replicas: 0
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: spawner, color: green } }
   template:
@@ -529,7 +529,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: identity-green, namespace: jarvis4-kernel }
 spec:
-  replicas: 1
+  replicas: 0
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: identity, color: green } }
   template:
@@ -561,7 +561,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: gullible-green, namespace: jarvis4-kernel }
 spec:
-  replicas: 1
+  replicas: 0
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: gullible, color: green } }
   template:
@@ -593,7 +593,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: minter-green, namespace: jarvis4-kernel }
 spec:
-  replicas: 1
+  replicas: 0
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: minter, color: green } }
   template:
@@ -625,7 +625,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: secrets-green, namespace: jarvis4-kernel }
 spec:
-  replicas: 1
+  replicas: 0
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: secrets, color: green } }
   template:
