@@ -18,7 +18,7 @@
     "title": "/etc/hermit/config/title-system.md"
   },
   "sandbox": {
-    "image": "ghcr.io/de0ch/claude-env-fabric:sha-7d2a351890c1@sha256:6d8618df79b5730b394e2b2ca2d5e36d41db45ee6a0f056bd8520f686bcbd455",
+    "image": "ghcr.io/de0ch/jarvis4-session-fabric:sha-61c914d4be72@sha256:14406a50b26a634716c40fa3b34662d13caf704387894c372a112bcc67bda7d3",
     "cpu": 2,
     "memory": "7Gi",
     "pids": 32768,
