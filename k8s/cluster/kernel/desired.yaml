@@ -198,7 +198,7 @@ spec:
           image: {IMAGE}
           command: ["/kernel/spawner"]
           ports: [{ containerPort: 8080 }]
-          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }, { name: KERNEL_DATA, value: /data }, { name: KERNEL_AWS_MACHINE_URL, value: "http://10.99.0.1:8081,http://10.99.0.2:8081" }, { name: KERNEL_FABRIC_HERMIT_URL, value: "http://hermit.jarvis4-fabric.svc.cluster.local" }, { name: KERNEL_FABRIC_MACHINE_URL, value: "http://10.204.1.1:3128" }]
+          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }, { name: KERNEL_DATA, value: /data }, { name: KERNEL_AWS_MACHINE_URL, value: "http://10.99.0.1:8081,http://10.99.0.2:8081" }, { name: KERNEL_FABRIC_HERMIT_URL, value: "http://hermit.jarvis4-fabric.svc.cluster.local" }, { name: KERNEL_FABRIC_MACHINE_URL, value: "http://10.204.1.1:3128" }, { name: KERNEL_FABRIC_EXTRA_REPOS, value: "ghcr.io/de0ch/claude-env-fabric" }]
           volumeMounts: [{ name: data, mountPath: /data }]
           readinessProbe: { httpGet: { path: /identity, port: 8080 }, periodSeconds: 5 }
           resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 96Mi } }

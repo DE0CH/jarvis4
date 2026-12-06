@@ -526,3 +526,17 @@ fn fabric_ids() {
         assert_eq!(fabric_state(&s), want, "{state} {phase}");
     }
 }
+
+#[test]
+fn fabric_image_digest_accepts_configured_child_repos() {
+    let d = "a".repeat(64);
+    let want = format!("sha256:{d}");
+    let base = format!("{FABRIC_REPO}:sha-123456789abc@sha256:{d}");
+    let child = format!("ghcr.io/de0ch/claude-env-fabric:sha-123456789abc@sha256:{d}");
+    let other = format!("ghcr.io/evil/image:sha-123456789abc@sha256:{d}");
+    let repos = [FABRIC_REPO, "ghcr.io/de0ch/claude-env-fabric"];
+    assert_eq!(super::super::fabric::fabric_image_digest_for(&base, &repos), want);
+    assert_eq!(super::super::fabric::fabric_image_digest_for(&child, &repos), want);
+    assert!(super::super::fabric::fabric_image_digest_for(&other, &repos).is_empty());
+    assert!(super::super::fabric::fabric_image_digest_for(&child, &[FABRIC_REPO]).is_empty());
+}
