@@ -660,8 +660,11 @@ meanwhile), and a release still needs his OK:
    `Kernel-Release: <why> (Deyao, YYYY-MM-DD)`, written only when Deyao said so in that conversation. Never add it
    for a change he hasn't OK'd, nor to unblock CI. It goes in the message's last paragraph, beside `Co-Authored-By`:
    a blank line between them makes it body text, which the pin job doesn't read (`git log -1 --format='%(trailers)'`).
-2. **What CI moves** (the pin job, `infra/kernel-pin.py`): only the other copy, and only when a component's binary's
-   inputs changed since the build the serving copy's Deployment of it pins (rust/kernel/src/bin/<role>.rs and the
+2. **What CI moves** (the pin job, `infra/kernel-pin.py`): declare any kernel Deployment/NetworkPolicy/Service change
+   in `k8s/cluster/kernel/desired.yaml` (never edit `k8s/cluster/kernel/kernel.yaml` directly — `k8s.yml` fails if a
+   commit mutates a serving copy's pod template). CI moves only the standby copy, whenever a component's binary's
+   inputs changed since the build the serving copy's Deployment of it pins OR its Deployment spec in `desired.yaml`
+   differs from the serving copy's (rust/kernel/src/bin/<role>.rs and the
    kernel's modules it reaches through `jarvis_kernel::` and `crate::`; the sources of the crates rust/kernel builds
    against by path, rust/sig, rust/doc, rust/go and rust/nethttp; every one's Cargo.toml and rust/rust-toolchain.toml;
    the packages of rust/Cargo.lock the kernel builds with; the workspace's build profiles; rust/kernel/Dockerfile's

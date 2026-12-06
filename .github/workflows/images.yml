@@ -6,7 +6,7 @@ name: images
 # jarvis4-session:base-sha-<12>, and pinned in session-image/Dockerfile's BASE by the pin job.
 on:
   push:  # every branch: the gate merges an agent's branch only when this is green (rust/gate); main alone pins
-    paths: [rust/**, session-image/**, policy/**, tasks/**, app/**, e2e/**, infra/setup.py, infra/setup_trust_test.py, infra/setup_write_test.py, infra/setup_roster_test.py, infra/kernel-pin.py, infra/kernel_pin_test.py, infra/image-unpacked-size.py, .github/workflows/images.yml]
+    paths: [rust/**, session-image/**, policy/**, tasks/**, app/**, e2e/**, k8s/cluster/kernel/desired.yaml, infra/setup.py, infra/setup_trust_test.py, infra/setup_write_test.py, infra/setup_roster_test.py, infra/kernel-pin.py, infra/kernel_pin_test.py, infra/image-unpacked-size.py, .github/workflows/images.yml]
   workflow_dispatch:
     inputs:
       base:
@@ -348,6 +348,7 @@ jobs:
           # are pushed, and no kernel Deployment moves (infra/kernel-pin.py; docs/RUNBOOK.md "A kernel release")
           krc=0
           if [ -f "$KF" ]; then
+            python3 infra/kernel-pin.py sync-static "$KF"
             KA="$(tr -d '[:space:]' < k8s/cluster/kernel/active-kernel.txt)"
             kmove="$(python3 infra/kernel-pin.py plan "$KF" "$KA" "$GITHUB_SHA")" || krc=1
             if [ "$krc" = 0 ] && [ -n "$kmove" ]; then

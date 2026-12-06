@@ -181,4 +181,79 @@ for n, (_, cp, pin, i) in ds().items():
         assert pin == "cccccccccccc" and "replicas: 1" in p, (n, p)
     else:
         assert pin is None and "replicas: 0" in p, (n, p)
+
+# 10. declarative desired.yaml: changing a Deployment's pod template in desired.yaml (with no Rust code change)
+# requires a Kernel-Release trailer and stages the new template on the standby copy while keeping the serving copy's
+# image and leaving the serving copy byte-for-byte untouched
+d3 = tempfile.mkdtemp()
+git3 = lambda *a: subprocess.run(["git", *a], cwd=d3, env=env, check=True, capture_output=True, text=True).stdout.strip()
+subprocess.run(["tar", "-x", "-C", d3], input=arch, check=True)
+open(os.path.join(d3, "rust/kernel/Dockerfile"), "w").write(open(os.path.join(ROOT, "rust/kernel/Dockerfile")).read())
+os.makedirs(os.path.join(d3, "k8s/cluster/kernel"), exist_ok=True)
+K3 = os.path.join(d3, "k8s/cluster/kernel/kernel.yaml")
+D3 = os.path.join(d3, "k8s/cluster/kernel/desired.yaml")
+A3 = os.path.join(d3, "k8s/cluster/kernel/active-kernel.txt")
+open(D3, "w").write(open(os.path.join(ROOT, "k8s/cluster/kernel/desired.yaml")).read())
+open(A3, "w").write("blue\n")
+open(K3, "w").write(yaml_src)
+git3("init", "-q", "-b", "main")
+git3("add", "-A")
+git3("commit", "-qm", "base")
+base3 = git3("rev-parse", "HEAD")
+k3_pinned = re.sub(r"ghcr.io/de0ch/jarvis4-kernel:(latest|sha-[0-9a-f]{12}(@sha256:[0-9a-f]{64})?)",
+                   "ghcr.io/de0ch/jarvis4-kernel:sha-" + base3[:12], yaml_src)
+open(K3, "w").write(k3_pinned)
+git3("add", "-A")
+git3("commit", "-qm", "pin base")
+pinned3 = git3("rev-parse", "HEAD")
+
+# check passes on clean state
+r = subprocess.run([sys.executable, PIN, "check", "k8s/cluster/kernel/kernel.yaml", "k8s/cluster/kernel/active-kernel.txt", pinned3], cwd=d3, capture_output=True, text=True)
+assert r.returncode == 0, (r.returncode, r.stderr)
+
+# edit spawner's pod label in desired.yaml without a Kernel-Release trailer → refused
+ds_txt = open(D3).read()
+assert 'egress: "spawner"' in ds_txt
+open(D3, "w").write(ds_txt.replace('egress: "spawner"', 'egress: "custom"', 1))
+git3("add", "-A")
+git3("commit", "-qm", "change spawner label in desired.yaml")
+r = subprocess.run([sys.executable, PIN, "plan", "k8s/cluster/kernel/kernel.yaml", "blue", git3("rev-parse", "HEAD")], cwd=d3, capture_output=True, text=True)
+assert r.returncode == 1 and "desired.yaml (Deployment spec)" in r.stderr and "spawner-blue" in r.stderr, (r.returncode, r.stdout, r.stderr)
+
+# add Kernel-Release trailer → stages spawner-green=keep (new template, serving's image)
+git3("commit", "-q", "--allow-empty", "-m", "release spec\n\nKernel-Release: custom spawner label (Deyao, 2026-12-06)")
+r = subprocess.run([sys.executable, PIN, "plan", "k8s/cluster/kernel/kernel.yaml", "blue", git3("rev-parse", "HEAD")], cwd=d3, capture_output=True, text=True)
+assert r.returncode == 0 and r.stdout.split() == ["spawner-green=keep"], (r.returncode, r.stdout, r.stderr)
+
+# apply stages spawner-green with new label + blue's image + hold, leaving blue byte-for-byte untouched
+blue_before3 = [p for p in open(K3).read().split("\n---\n") if "kind: Deployment" in p and "color: blue" in p]
+subprocess.run([sys.executable, PIN, "apply", "k8s/cluster/kernel/kernel.yaml", "blue",
+                "ghcr.io/de0ch/jarvis4-kernel:sha-dddddddddddd@sha256:" + "4" * 64, "spawner-green=keep"], cwd=d3, check=True)
+parts3 = open(K3).read().split("\n---\n")
+blue_after3 = [p for p in parts3 if "kind: Deployment" in p and "color: blue" in p]
+assert blue_after3 == blue_before3, "apply mutated serving copy!"
+sp_green = next(p for p in parts3 if "name: spawner-green," in p)
+assert 'egress: "custom"' in sp_green and f"sha-{base3[:12]}" in sp_green and M.HOLD in sp_green and "replicas: 1" in sp_green, sp_green
+
+# check passes after apply (serving copy untouched)
+r = subprocess.run([sys.executable, PIN, "check", "k8s/cluster/kernel/kernel.yaml", "k8s/cluster/kernel/active-kernel.txt", pinned3], cwd=d3, capture_output=True, text=True)
+assert r.returncode == 0, (r.returncode, r.stderr)
+
+# 11. check catches direct edits to the serving copy's pod template in kernel.yaml, and sync-static reconciles non-Deployment drift
+k3_saved = open(K3).read()
+open(K3, "w").write(k3_saved.replace('egress: "spawner"', 'egress: "broken"', 1))
+r = subprocess.run([sys.executable, PIN, "check", "k8s/cluster/kernel/kernel.yaml", "k8s/cluster/kernel/active-kernel.txt", pinned3], cwd=d3, capture_output=True, text=True)
+assert r.returncode == 1 and "belongs to the serving kernel copy (blue)" in r.stderr, (r.returncode, r.stderr)
+
+# restore kernel.yaml, edit a NetworkPolicy in desired.yaml → check flags non-Deployment drift → sync-static fixes it without touching Deployments
+open(K3, "w").write(k3_saved)
+d3_saved = open(D3).read()
+open(D3, "w").write(d3_saved.replace("port: 22, protocol: TCP", "port: 2222, protocol: TCP", 1))
+r = subprocess.run([sys.executable, PIN, "check", "k8s/cluster/kernel/kernel.yaml", "k8s/cluster/kernel/active-kernel.txt", pinned3], cwd=d3, capture_output=True, text=True)
+assert r.returncode == 1 and "non-Deployment resources differ" in r.stderr, (r.returncode, r.stderr)
+subprocess.run([sys.executable, PIN, "sync-static", "k8s/cluster/kernel/kernel.yaml"], cwd=d3, check=True)
+r = subprocess.run([sys.executable, PIN, "check", "k8s/cluster/kernel/kernel.yaml", "k8s/cluster/kernel/active-kernel.txt", pinned3], cwd=d3, capture_output=True, text=True)
+assert r.returncode == 0, (r.returncode, r.stderr)
+assert [p for p in open(K3).read().split("\n---\n") if "kind: Deployment" in p and "color: blue" in p] == blue_before3
+
 print("ok: kernel_pin_test")
