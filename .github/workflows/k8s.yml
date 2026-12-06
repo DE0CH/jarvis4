@@ -3,12 +3,13 @@
 name: k8s
 on:
   push:  # every branch: the gate (rust/gate) waits for it
-    paths: [k8s/**, infra/router-secrets.py, .github/workflows/k8s.yml]
+    paths: [k8s/**, infra/router-secrets.py, infra/kernel-pin.py, infra/kernel_pin_test.py, .github/workflows/k8s.yml]
 jobs:
   manifests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - run: |
           set -e
           kubectl kustomize k8s/cluster > /tmp/cluster.yaml
@@ -18,3 +19,14 @@ jobs:
           if [ -f k8s/cluster/kernel/active-kernel.txt ]; then
             grep -Eqx 'blue|green' k8s/cluster/kernel/active-kernel.txt || { echo "active-kernel.txt names no kernel copy"; exit 1; }
           fi
+          # Declarative kernel GitOps check: never mutate the serving copy's pod template in place, and keep
+          # kernel.yaml's non-Deployment resources in sync with k8s/cluster/kernel/desired.yaml.
+          BASE=""
+          if [ "${GITHUB_REF_NAME}" = "main" ]; then
+            git rev-parse -q --verify HEAD~1 >/dev/null 2>&1 && BASE="HEAD~1"
+          else
+            git fetch -q origin main
+            BASE="$(git merge-base origin/main HEAD || true)"
+          fi
+          python3 infra/kernel-pin.py check k8s/cluster/kernel/kernel.yaml k8s/cluster/kernel/active-kernel.txt "$BASE"
+          python3 infra/kernel_pin_test.py

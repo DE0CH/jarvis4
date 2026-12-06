@@ -1,0 +1,414 @@
+# Declarative desired state of the Jarvis 4 kernel (one spec per role; no blue/green duplication).
+# Edit k8s/cluster/kernel/desired.yaml — NEVER edit k8s/cluster/kernel/kernel.yaml directly.
+# infra/kernel-pin.py reconciles desired.yaml into kernel.yaml through the blue/green copy flip:
+#   - the serving copy (active-kernel.txt) is NEVER mutated in place (restarting it wipes RAM-only keys);
+#   - any code OR desired.yaml Deployment change stages the standby copy (replicas: 1 + hold) after a Kernel-Release trailer;
+#   - k8s.yml verifies serving Deployments are untouched and static resources match desired.yaml.
+# The kernel on the one cluster (DESIGN "Target design", docs/PLAN-cluster.md "The roster" and "Releases: the copy
+# flip"): two copies, blue and green, of its nine components, one binary each from ghcr.io/de0ch/jarvis4-kernel, each its
+# own Deployment ("<role>-<copy>") so a bug in one can't read another's memory. No box key: each component makes fresh
+# keys in RAM at start and answers them at GET /identity; the root key (the Jarvis 4 app's) vouches for a copy's
+# components in that copy's roster, which the router posts (POST /roster) and every component checks against
+# KERNEL_ROOT (the ConfigMap kernel-root, made from root.pub here = keys/root.pub; infra/setup.py kernel-root-key).
+# One copy serves (active-kernel.txt, and the router's state); a kernel release goes only into the other (the images
+# workflow's pin job, infra/kernel-pin.py: the release's builds and the serving copy's images for the rest, replicas 1,
+# and the hold `jarvis2/kernel-release: pending`). Once Deyao signs that copy's roster the router flips: every serving
+# component hands over and freezes, the notarizer's, the spawner's and secrets' state moves to the other copy
+# (rust/router/src/kernelflip.rs). Then infra/setup.py kernel-flipped names the new serving copy in active-kernel.txt, deletes its
+# hold and scales the old copy to zero until the next release lands on it. The copy label is `color` (a Deployment's
+# selector can't change, and secrets-blue/-green had it before the copies). A copy that pins no build (`:latest`) has
+# never been released: the pin job pins the serving one in place (the bootstrap, RUNBOOK "The first rollout of the two
+# copies"); the other stays `:latest` at replicas 0 until a release copies the serving images into it.
+# State: the notary's log, the notarizer's sources and the spawner's machines live on each copy's own volumes
+# (Recreate: one writer); mover, merger, the two signers and the minter hold nothing; secrets holds the stores in memory
+# only. Only the router (and kernel-id, GET /identity only) reaches them, and each copy's secrets its own minter; only
+# the spawner (AWS/fabric) and the minter (GitHub deploy keys: secrets hands it the token, DECISIONS 232) reach the internet.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: jarvis4-kernel
+  labels: { pod-security.kubernetes.io/enforce: restricted, jarvis2/ns: kernel }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: notary-{COPY}-data, namespace: jarvis4-kernel }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: notary-{COPY}, namespace: jarvis4-kernel{HOLD} }
+spec:
+  replicas: {REPLICAS}
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: kernel, role: notary, color: {COPY} } }
+  template:
+    metadata: { labels: { app: kernel, role: notary, color: {COPY}, egress: "none" } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: notary
+          image: {IMAGE}
+          command: ["/kernel/notary"]
+          ports: [{ containerPort: 8080 }]
+          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }, { name: KERNEL_DATA, value: /data }]
+          volumeMounts: [{ name: data, mountPath: /data }]
+          readinessProbe: { httpGet: { path: /identity, port: 8080 }, periodSeconds: 5 }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 64Mi } }
+          securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+      securityContext: { fsGroup: 65532 }
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: notary-{COPY}-data } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: notary-{COPY}, namespace: jarvis4-kernel }
+spec:
+  selector: { app: kernel, role: notary, color: {COPY} }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: notarizer-{COPY}-data, namespace: jarvis4-kernel }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: notarizer-{COPY}, namespace: jarvis4-kernel{HOLD} }
+spec:
+  replicas: {REPLICAS}
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: kernel, role: notarizer, color: {COPY} } }
+  template:
+    metadata: { labels: { app: kernel, role: notarizer, color: {COPY}, egress: "none" } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: notarizer
+          image: {IMAGE}
+          command: ["/kernel/notarizer"]
+          ports: [{ containerPort: 8080 }]
+          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }, { name: KERNEL_DATA, value: /data }]
+          volumeMounts: [{ name: data, mountPath: /data }]
+          readinessProbe: { httpGet: { path: /identity, port: 8080 }, periodSeconds: 5 }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 64Mi } }
+          securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+      securityContext: { fsGroup: 65532 }
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: notarizer-{COPY}-data } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: notarizer-{COPY}, namespace: jarvis4-kernel }
+spec:
+  selector: { app: kernel, role: notarizer, color: {COPY} }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: mover-{COPY}, namespace: jarvis4-kernel{HOLD} }
+spec:
+  replicas: {REPLICAS}
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: kernel, role: mover, color: {COPY} } }
+  template:
+    metadata: { labels: { app: kernel, role: mover, color: {COPY}, egress: "none" } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: mover
+          image: {IMAGE}
+          command: ["/kernel/mover"]
+          ports: [{ containerPort: 8080 }]
+          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }]
+          volumeMounts: []
+          readinessProbe: { httpGet: { path: /identity, port: 8080 }, periodSeconds: 5 }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 48Mi } }
+          securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+      securityContext: { fsGroup: 65532 }
+      volumes: []
+---
+apiVersion: v1
+kind: Service
+metadata: { name: mover-{COPY}, namespace: jarvis4-kernel }
+spec:
+  selector: { app: kernel, role: mover, color: {COPY} }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: merger-{COPY}, namespace: jarvis4-kernel{HOLD} }
+spec:
+  replicas: {REPLICAS}
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: kernel, role: merger, color: {COPY} } }
+  template:
+    metadata: { labels: { app: kernel, role: merger, color: {COPY}, egress: "none" } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: merger
+          image: {IMAGE}
+          command: ["/kernel/merger"]
+          ports: [{ containerPort: 8080 }]
+          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }]
+          volumeMounts: []
+          readinessProbe: { httpGet: { path: /identity, port: 8080 }, periodSeconds: 5 }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 48Mi } }
+          securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+      securityContext: { fsGroup: 65532 }
+      volumes: []
+---
+apiVersion: v1
+kind: Service
+metadata: { name: merger-{COPY}, namespace: jarvis4-kernel }
+spec:
+  selector: { app: kernel, role: merger, color: {COPY} }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: spawner-{COPY}-data, namespace: jarvis4-kernel }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: spawner-{COPY}, namespace: jarvis4-kernel{HOLD} }
+spec:
+  replicas: {REPLICAS}
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: kernel, role: spawner, color: {COPY} } }
+  template:
+    metadata: { labels: { app: kernel, role: spawner, color: {COPY}, egress: "spawner" } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: spawner
+          image: {IMAGE}
+          command: ["/kernel/spawner"]
+          ports: [{ containerPort: 8080 }]
+          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }, { name: KERNEL_DATA, value: /data }, { name: KERNEL_AWS_MACHINE_URL, value: "http://10.99.0.1:8081,http://10.99.0.2:8081" }, { name: KERNEL_FABRIC_HERMIT_URL, value: "http://hermit.jarvis4-fabric.svc.cluster.local" }, { name: KERNEL_FABRIC_MACHINE_URL, value: "http://10.204.1.1:3128" }]
+          volumeMounts: [{ name: data, mountPath: /data }]
+          readinessProbe: { httpGet: { path: /identity, port: 8080 }, periodSeconds: 5 }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 96Mi } }
+          securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+      securityContext: { fsGroup: 65532 }
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: spawner-{COPY}-data } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: spawner-{COPY}, namespace: jarvis4-kernel }
+spec:
+  selector: { app: kernel, role: spawner, color: {COPY} }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: identity-{COPY}, namespace: jarvis4-kernel{HOLD} }
+spec:
+  replicas: {REPLICAS}
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: kernel, role: identity, color: {COPY} } }
+  template:
+    metadata: { labels: { app: kernel, role: identity, color: {COPY}, egress: "none" } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: identity
+          image: {IMAGE}
+          command: ["/kernel/identity"]
+          ports: [{ containerPort: 8080 }]
+          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }]
+          volumeMounts: []
+          readinessProbe: { httpGet: { path: /identity, port: 8080 }, periodSeconds: 5 }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 48Mi } }
+          securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+      securityContext: { fsGroup: 65532 }
+      volumes: []
+---
+apiVersion: v1
+kind: Service
+metadata: { name: identity-{COPY}, namespace: jarvis4-kernel }
+spec:
+  selector: { app: kernel, role: identity, color: {COPY} }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: gullible-{COPY}, namespace: jarvis4-kernel{HOLD} }
+spec:
+  replicas: {REPLICAS}
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: kernel, role: gullible, color: {COPY} } }
+  template:
+    metadata: { labels: { app: kernel, role: gullible, color: {COPY}, egress: "none" } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: gullible
+          image: {IMAGE}
+          command: ["/kernel/gullible"]
+          ports: [{ containerPort: 8080 }]
+          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }]
+          volumeMounts: []
+          readinessProbe: { httpGet: { path: /identity, port: 8080 }, periodSeconds: 5 }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 48Mi } }
+          securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+      securityContext: { fsGroup: 65532 }
+      volumes: []
+---
+apiVersion: v1
+kind: Service
+metadata: { name: gullible-{COPY}, namespace: jarvis4-kernel }
+spec:
+  selector: { app: kernel, role: gullible, color: {COPY} }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: minter-{COPY}, namespace: jarvis4-kernel{HOLD} }
+spec:
+  replicas: {REPLICAS}
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: kernel, role: minter, color: {COPY} } }
+  template:
+    metadata: { labels: { app: kernel, role: minter, color: {COPY}, egress: "github" } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: minter
+          image: {IMAGE}
+          command: ["/kernel/minter"]
+          ports: [{ containerPort: 8080 }]
+          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }]
+          volumeMounts: []
+          readinessProbe: { httpGet: { path: /identity, port: 8080 }, periodSeconds: 5 }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 48Mi } }
+          securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+      securityContext: { fsGroup: 65532 }
+      volumes: []
+---
+apiVersion: v1
+kind: Service
+metadata: { name: minter-{COPY}, namespace: jarvis4-kernel }
+spec:
+  selector: { app: kernel, role: minter, color: {COPY} }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: secrets-{COPY}, namespace: jarvis4-kernel{HOLD} }
+spec:
+  replicas: {REPLICAS}
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: kernel, role: secrets, color: {COPY} } }
+  template:
+    metadata: { labels: { app: kernel, role: secrets, color: {COPY}, egress: "none" } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: secrets
+          image: {IMAGE}
+          command: ["/kernel/secrets"]
+          ports: [{ containerPort: 8080 }]
+          env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }, { name: KERNEL_MINTER_URL, value: "http://minter-{COPY}:8080" }]
+          volumeMounts: []
+          readinessProbe: { httpGet: { path: /identity, port: 8080 }, periodSeconds: 5 }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 192Mi } }
+          securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+      securityContext: { fsGroup: 65532 }
+      volumes: []
+---
+apiVersion: v1
+kind: Service
+metadata: { name: secrets-{COPY}, namespace: jarvis4-kernel }
+spec:
+  selector: { app: kernel, role: secrets, color: {COPY} }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+# ingress: the router (namespace jarvis4-router) on :8080, and kernel-id (jarvis2-edge), which nginx confines to GET
+# /<role>/identity; no egress unless one of the policies below adds it
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: kernel, namespace: jarvis4-kernel }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: jarvis4-router } }
+        - { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: jarvis2-edge } }, podSelector: { matchLabels: { app: kernel-id } } }
+      ports: [{ port: 8080 }]
+  egress: []
+---
+# the spawner: EC2's API (ec2.<region>.amazonaws.com, 443; an AWS machine's keys come through its console), the EC2
+# Serial Console (ec2-instance-connect.<region>.amazonaws.com, 443, and serial-console.ec2-instance-connect.<region>.aws,
+# 22: the keys line live; rust/kernel/src/spawner/awsserial.rs), and the fabric hermit. KERNEL_AWS_MACHINE_URL is only
+# what its AWS machines are told (the router on the m-gateways' WireGuard). A NetworkPolicy can't name a host, so it is
+# any public address on 443 and 22
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: kernel-spawner, namespace: jarvis4-kernel }
+spec:
+  podSelector: { matchLabels: { egress: spawner } }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { k8s-app: kube-dns } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10] } }, { ipBlock: { cidr: "::/0", except: ["fc00::/7", "fe80::/10"] } }]
+      ports: [{ port: 443, protocol: TCP }, { port: 22, protocol: TCP }]
+    # the fabric hermit (rust/kernel/src/spawner/fabric.rs, docs/PLAN-fabric.md)
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: jarvis4-fabric } }, podSelector: { matchLabels: { app: hermit } } }]
+      ports: [{ port: 8080, protocol: TCP }]
+---
+# the minter: GitHub's API (api.github.com, 443: the repos' deploy keys), the kernel's only GitHub egress
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: kernel-minter, namespace: jarvis4-kernel }
+spec:
+  podSelector: { matchLabels: { egress: github } }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { k8s-app: kube-dns } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10] } }, { ipBlock: { cidr: "::/0", except: ["fc00::/7", "fe80::/10"] } }]
+      ports: [{ port: 443, protocol: TCP }]
+---
+# {COPY}'s secrets reaches {COPY}'s minter only (an approved deploy-key call), and nothing outside the cluster
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: kernel-secrets-minter-{COPY}, namespace: jarvis4-kernel }
+spec:
+  podSelector: { matchLabels: { role: secrets, color: {COPY} } }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { k8s-app: kube-dns } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app: kernel, role: minter, color: {COPY} } } }]
+      ports: [{ port: 8080, protocol: TCP }]
+---
+# {COPY}'s minter takes calls from {COPY}'s secrets too (besides the router's and kernel-id's, above)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: kernel-minter-ingress-{COPY}, namespace: jarvis4-kernel }
+spec:
+  podSelector: { matchLabels: { role: minter, color: {COPY} } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: kernel, role: secrets, color: {COPY} } } }]
+      ports: [{ port: 8080 }]

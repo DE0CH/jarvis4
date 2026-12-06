@@ -1,3 +1,9 @@
+# Declarative desired state of the Jarvis 4 kernel (one spec per role; no blue/green duplication).
+# Edit k8s/cluster/kernel/desired.yaml — NEVER edit k8s/cluster/kernel/kernel.yaml directly.
+# infra/kernel-pin.py reconciles desired.yaml into kernel.yaml through the blue/green copy flip:
+#   - the serving copy (active-kernel.txt) is NEVER mutated in place (restarting it wipes RAM-only keys);
+#   - any code OR desired.yaml Deployment change stages the standby copy (replicas: 1 + hold) after a Kernel-Release trailer;
+#   - k8s.yml verifies serving Deployments are untouched and static resources match desired.yaml.
 # The kernel on the one cluster (DESIGN "Target design", docs/PLAN-cluster.md "The roster" and "Releases: the copy
 # flip"): two copies, blue and green, of its nine components, one binary each from ghcr.io/de0ch/jarvis4-kernel, each its
 # own Deployment ("<role>-<copy>") so a bug in one can't read another's memory. No box key: each component makes fresh
