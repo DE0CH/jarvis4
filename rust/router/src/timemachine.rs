@@ -38,6 +38,10 @@ pub struct GithubWait {
     pub sha: String,
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 /// a frozen session's wait, and what ended its last one
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TimeMachine {
@@ -62,6 +66,14 @@ pub struct TimeMachine {
         default
     )]
     pub waking_since: Option<GoTime>,
+    /// true once `frozen_tick` has observed hermit report `frozen` or `starting`, so an in-flight async freeze
+    /// (while hermit still reports `ready`) is not mistaken for a thaw
+    #[serde(
+        rename = "confirmedFrozen",
+        default,
+        skip_serializing_if = "is_false"
+    )]
+    pub confirmed_frozen: bool,
 }
 
 pub const TIME_MACHINE_MAX: Duration = Duration::from_secs(30 * 24 * 3600);
@@ -69,6 +81,8 @@ pub const TIME_MACHINE_MAX: Duration = Duration::from_secs(30 * 24 * 3600);
 pub const THAW_WAIT_MAX: Duration = Duration::from_secs(20 * 60);
 pub const FROZEN_TICK_EVERY: Duration = Duration::from_secs(15);
 pub const GITHUB_POLL_EVERY: Duration = Duration::from_secs(30);
+/// how long `frozen_tick` waits for an async freeze at hermit to move out of `ready` before treating `ready` as back
+pub const FREEZE_SETTLE_MAX: Duration = Duration::from_secs(180);
 
 /// Validate and normalize a GitHub CI wake condition.
 pub fn validate_github_wait(mut g: GithubWait) -> Result<GithubWait> {
@@ -334,6 +348,22 @@ pub fn frozen_verdict(hermit_state: &str) -> (bool, bool) {
         "" | "gone" => (false, true),
         _ => (false, false),
     }
+}
+
+/// True while a recently requested async freeze has not yet been observed as `frozen` at hermit, so a `ready`
+/// status from hermit means the freeze is still running rather than that the session thawed.
+pub fn freeze_still_settling(tm: Option<&TimeMachine>, now: GoTime) -> bool {
+    let Some(tm) = tm else {
+        return false;
+    };
+    if tm.confirmed_frozen || tm.waking_since.is_some() {
+        return false;
+    }
+    if tm.until.is_some_and(|u| u.unix() <= now.unix()) {
+        return false;
+    }
+    let elapsed = now.unix().saturating_sub(tm.since.unix());
+    elapsed < FREEZE_SETTLE_MAX.as_secs() as i64
 }
 
 /// hermit resumes the conversation's frozen sandbox; it returns once hermit has it ready
@@ -821,32 +851,98 @@ impl Router {
         crate::logf!("[time-machine] {sid}: its frozen sandbox is gone at the fabric");
     }
 
-    /// one pass of frozen_loop: each frozen session hermit runs again is back, one hermit no longer has is failed,
-    /// any session whose `until` timer has passed is thawed as a safety net, and any session waiting on a GitHub CI
-    /// condition thaws as soon as CI completes or fails fast.
+    /// one pass of frozen_loop: reconciles any split-brain `started` fabric session that hermit already froze,
+    /// marks each frozen session hermit runs again as back (once the async freeze has settled), marks one hermit no
+    /// longer has as failed, thaws any overdue `until` timer as a safety net, and polls GitHub CI wake conditions.
     pub fn frozen_tick(&self) {
-        let all: Vec<(String, String, Option<GoTime>, Option<GithubWait>)> = self.st.read(|p| {
+        // Reconcile split-brain: a `started` fabric session (not just thawed) whose sandbox is actually `frozen`
+        // at hermit is moved back to `frozen` so the next chat message or Resume thaws it cleanly.
+        let started: Vec<(String, String)> = self.st.read(|p| {
+            p.sessions
+                .iter()
+                .filter(|(_, s)| {
+                    s.state == "started"
+                        && s.runner == "fabric"
+                        && s.time_machine
+                            .as_ref()
+                            .and_then(|tm| tm.back)
+                            .is_none_or(|b| b.since() >= time::Duration::seconds(60))
+                })
+                .filter_map(|(id, s)| {
+                    s.fabric
+                        .as_ref()
+                        .map(|f| (id.clone(), f.conversation.clone()))
+                })
+                .collect()
+        });
+        for (id, conv) in started {
+            if self.busy(&id) {
+                continue;
+            }
+            let Ok((st, _)) = hermit_sandbox_info(&conv) else {
+                continue;
+            };
+            if st == "frozen" {
+                let now = GoTime::now().utc();
+                let mut fixed = false;
+                self.st.do_(|p| {
+                    if let Some(s) = p.sessions.get_mut(&id)
+                        && s.state == "started"
+                    {
+                        s.state = "frozen".into();
+                        s.time_machine = Some(TimeMachine {
+                            since: now,
+                            confirmed_frozen: true,
+                            ..Default::default()
+                        });
+                        fixed = true;
+                    }
+                });
+                if fixed {
+                    crate::logf!(
+                        "[time-machine] {id} reconciled split-brain: fabric sandbox is frozen"
+                    );
+                }
+            }
+        }
+
+        let all: Vec<(String, String, Option<TimeMachine>)> = self.st.read(|p| {
             p.sessions
                 .iter()
                 .filter(|(_, s)| s.state == "frozen")
                 .filter_map(|(id, s)| {
-                    s.fabric.as_ref().map(|f| {
-                        (
-                            id.clone(),
-                            f.conversation.clone(),
-                            s.time_machine.as_ref().and_then(|tm| tm.until),
-                            s.time_machine.as_ref().and_then(|tm| tm.github.clone()),
-                        )
-                    })
+                    s.fabric
+                        .as_ref()
+                        .map(|f| (id.clone(), f.conversation.clone(), s.time_machine.clone()))
                 })
                 .collect()
         });
-        for (id, conv, until, gh) in all {
+        for (id, conv, tm) in all {
             let Ok((st, phase)) = hermit_sandbox_info(&conv) else {
                 continue;
             };
+            if matches!(st.as_str(), "frozen" | "starting")
+                && tm.as_ref().is_some_and(|t| !t.confirmed_frozen)
+            {
+                self.st.do_(|p| {
+                    if let Some(t) = p
+                        .sessions
+                        .get_mut(&id)
+                        .and_then(|s| s.time_machine.as_mut())
+                    {
+                        t.confirmed_frozen = true;
+                    }
+                });
+            }
+            let until = tm.as_ref().and_then(|t| t.until);
+            let gh = tm.as_ref().and_then(|t| t.github.clone());
             match frozen_verdict(&st) {
-                (true, _) => self.back(&id, "the time"),
+                (true, _) => {
+                    if freeze_still_settling(tm.as_ref(), GoTime::now().utc()) {
+                        continue;
+                    }
+                    self.back(&id, "the time");
+                }
                 (_, true) => {
                     self.mark_frozen_lost(&id);
                 }

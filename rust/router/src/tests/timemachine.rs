@@ -688,3 +688,102 @@ fn frozen_tick_records_thaw_phase_and_revert_restores_started() {
     assert!(tm.waking_since.is_none());
     assert!(tm.back.is_some());
 }
+
+#[test]
+fn frozen_tick_waits_for_async_freeze_to_settle_and_reconciles_split_brain() {
+    use crate::timemachine::freeze_still_settling;
+
+    let now = GoTime::now().utc();
+    assert!(!freeze_still_settling(None, now));
+    assert!(freeze_still_settling(
+        Some(&TimeMachine {
+            since: now,
+            ..Default::default()
+        }),
+        now,
+    ));
+    assert!(!freeze_still_settling(
+        Some(&TimeMachine {
+            since: now,
+            confirmed_frozen: true,
+            ..Default::default()
+        }),
+        now,
+    ));
+    assert!(!freeze_still_settling(
+        Some(&TimeMachine {
+            since: now,
+            until: Some(GoTime::from_unix(now.unix() - 1)),
+            ..Default::default()
+        }),
+        now,
+    ));
+    assert!(!freeze_still_settling(
+        Some(&TimeMachine {
+            since: GoTime::from_unix(now.unix() - 300),
+            ..Default::default()
+        }),
+        now,
+    ));
+
+    let _s = serial();
+    let _f = FakeHermit::install("ready");
+    let r = new_test_router();
+    fabric_session(&r, "sAsync", "x14");
+    r.st.do_(|d| {
+        if let Some(s) = d.sessions.get_mut("sAsync") {
+            s.state = "frozen".into();
+            s.time_machine = Some(TimeMachine {
+                since: GoTime::now().utc(),
+                ..Default::default()
+            });
+        }
+    });
+
+    // While hermit is still completing the async freeze and reports `ready`, stay `frozen`.
+    r.frozen_tick();
+    assert_eq!(r.session_state("sAsync").0, "frozen");
+
+    // Once hermit reports `frozen`, mark confirmed_frozen.
+    *FAKE.lock().unwrap_or_else(|e| e.into_inner()) = ("frozen".into(), vec![]);
+    r.frozen_tick();
+    assert_eq!(r.session_state("sAsync").0, "frozen");
+    let confirmed = r.st.read(|d| {
+        d.sessions
+            .get("sAsync")
+            .and_then(|s| s.time_machine.as_ref())
+            .is_some_and(|tm| tm.confirmed_frozen)
+    });
+    assert!(confirmed);
+
+    // After confirmed_frozen, `ready` genuinely means hermit thawed it -> `started`.
+    *FAKE.lock().unwrap_or_else(|e| e.into_inner()) = ("ready".into(), vec![]);
+    r.frozen_tick();
+    assert_eq!(r.session_state("sAsync").0, "started");
+
+    // Split-brain reconciliation: a `started` fabric session whose sandbox is actually `frozen` at
+    // hermit (and was not just thawed) is reconciled back to `frozen`.
+    fabric_session(&r, "sSplit", "x15");
+    r.st.do_(|d| {
+        if let Some(s) = d.sessions.get_mut("sSplit") {
+            s.state = "started".into();
+            s.runner = "fabric".into();
+            s.time_machine = Some(TimeMachine {
+                since: GoTime::from_unix(now.unix() - 600),
+                back: Some(GoTime::from_unix(now.unix() - 500)),
+                why: "the time".into(),
+                ..Default::default()
+            });
+        }
+    });
+    *FAKE.lock().unwrap_or_else(|e| e.into_inner()) = ("frozen".into(), vec![]);
+    r.frozen_tick();
+    assert_eq!(r.session_state("sSplit").0, "frozen");
+    let split_confirmed = r.st.read(|d| {
+        d.sessions
+            .get("sSplit")
+            .and_then(|s| s.time_machine.as_ref())
+            .is_some_and(|tm| tm.confirmed_frozen)
+    });
+    assert!(split_confirmed);
+}
