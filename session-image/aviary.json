@@ -1,6 +1,6 @@
 {
-  "release": "aviary-93a52283477d",
-  "sandbox": "ghcr.io/de0ch/hermit-sandbox@sha256:fdfbf1fae2de6591c0a9ddb124a14b14b3274eea02136dbb33e2bc39479df1d6",
-  "gateway": "jarvis-0b13edf759b0",
-  "gateway_sha256": "c3ac7f14e6d784d1853aed8791cf0ba14e6ce9d00916ed77670ee50c134718f1"
+  "release": "aviary-f82e37139e8a",
+  "sandbox": "ghcr.io/de0ch/hermit-sandbox@sha256:7081e63392033353d2151bc3ba697e97fd73d8d383e840a2ff8fe68ba61ac264",
+  "gateway": "jarvis-b4c80c0ea049",
+  "gateway_sha256": "d8d9476f60e55a8b63ca6bd9b81d70256b6d1a45e7b52fd9ea3e8473d43b276f"
 }
