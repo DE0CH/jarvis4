@@ -301,9 +301,9 @@ pub(crate) fn fabric_state(s: &Sandbox) -> String {
 
 impl Runner for FabricApi {
     /// the conversation's sandbox, started if it has none → the machine id. A sandbox of the conversation that is
-    /// already there is answered as it is (hermit's get-or-start): spawn refuses an id it already holds. The image,
-    /// region, size and disk are hermit's configuration, not the call's; the env is not passed either (hermit's
-    /// contract has no per-sandbox environment): the machine asks the router for it.
+    /// already there is answered as it is (hermit's get-or-start): spawn refuses an id it already holds. Digest-pinned
+    /// session images (`@sha256:`) are forwarded in the PUT body; region, size, disk and env remain hermit's
+    /// configuration (the machine asks the router for its env).
     fn create(&self, i: &CreateInput) -> anyhow::Result<(String, String)> {
         let c = self.configured()?;
         let Some(f) = &i.fabric else {
