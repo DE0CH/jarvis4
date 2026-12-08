@@ -103,8 +103,10 @@ export async function downloadContent(store: string, path: string): Promise<void
 
 // ---- the router's shapes (docs/API.md) ----
 export type SessionState = "starting" | "approval" | "initialising" | "started" | "frozen" | "pausing" | "paused" | "resuming" | "destroying" | "failed";
-// a fabric session's wait in the time machine (router timemachine.go): state `frozen` while it lasts
-export type TimeMachine = { since: string; until?: string | null; why?: string; back?: string | null };
+// a fabric session's wait in the time machine (router timemachine.go): state `frozen` while it lasts;
+// explicit Time Machine waits carry `until` and/or `github`, whereas idle auto-freeze has neither.
+export type TimeMachine = { since: string; until?: string | null; github?: { repo?: string; runId?: number; sha?: string } | null; why?: string; back?: string | null };
+export const isTimeMachineWait = (m: Session): boolean => Boolean(m.timeMachine?.until || m.timeMachine?.github);
 export type LeaseEntry = { sid: string; human?: boolean; purpose: string; description: string; describedAt?: number; note?: string; since?: number; expiresAt?: number | null; expiresInSeconds?: number | null };
 export type LeaseWaiter = { position: number; sid: string; purpose: string; description: string; enqueuedAt: number; interrupted?: boolean };
 export type LeaseEvent = { at: number; kind: string; sid: string; purpose?: string; note?: string; interrupted?: string };

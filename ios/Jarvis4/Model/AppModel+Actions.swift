@@ -33,7 +33,7 @@ extension AppModel {
         await refreshUntil(120) { m in
           // a resume the phone approves (another mode, a prompt, one the core won't answer by itself), or a failed new
           // line's start asked again (new-session)
-          found = m.approvals.first { ($0.kind == "resume-upgrade" || $0.kind == "new-session") && $0.session == id }
+          found = m.approvals.first { ($0.kind == "resume-upgrade" || $0.kind == "kernel-source" || $0.kind == "new-session") && $0.session == id }
           message = !typed.isEmpty && m.messagesWaiting(for: id).contains { $0.kind == "resume-prompt" }
           return found != nil || message || ["started", "initialising", "failed", "paused"].contains(m.session(id)?.state ?? "")
         }
@@ -55,7 +55,7 @@ extension AppModel {
         try await RouterClient.shared.call("POST", "api/sessions/\(id)/resume", ["upgrade": true])
         var found: Approval?
         await refreshUntil(90) { m in
-          found = m.approvals.first { $0.kind == "resume-upgrade" && $0.session == id }
+          found = m.approvals.first { ($0.kind == "resume-upgrade" || $0.kind == "kernel-source") && $0.session == id }
           return found != nil || m.session(id)?.state == "failed"
         }
         if let a = found { present(.approval(id: a.id)) } else { say("Approve it in the Inbox") }

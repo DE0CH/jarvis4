@@ -687,13 +687,14 @@ impl Router {
             .st
             .do_(|d| d.sessions.get(id).cloned())
             .ok_or_else(crate::sessionapi::no_session)?;
-        // paused or failed (Resume finishes a failed one's pause first), or running on its machine
+        // paused, failed, frozen, or running on its machine
         if s.state != "paused"
             && s.state != "failed"
+            && s.state != "frozen"
             && (s.machine_id.is_empty() || (s.state != "started" && s.state != "initialising"))
         {
             return Err(anyhow!(
-                "session is {}: restart it once it is running, paused or failed",
+                "session is {}: restart it once it is running, frozen, paused or failed",
                 s.state
             ));
         }

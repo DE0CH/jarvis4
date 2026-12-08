@@ -385,8 +385,8 @@ fn aviary_remote() {
     assert!(code == 200 && ss.len() == 4, "{code} {out}");
     let s = &ss["sAR"];
     assert!(
-        s["state"] == "paused" && s["webUrl"].is_null(),
-        "a session waiting for its resume approval is listed as paused: {s}"
+        s["state"] == "approval" && s["webUrl"].is_null(),
+        "a session waiting for its resume approval is listed as approval: {s}"
     );
     let s = ss.get("sAN").cloned().unwrap_or_default();
     assert!(

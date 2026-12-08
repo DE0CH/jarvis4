@@ -1357,9 +1357,19 @@ impl Router {
     // ---- resume ---------------------------------------------------------------------------------------------
 
     pub fn resume(self: &Arc<Self>, id: &str, upgrade: bool) -> Result<()> {
-        // a frozen session (timemachine.rs) is thawed: its machine goes on where it stopped. In the background under
-        // the "thawing" job lock so the UI shows live progress and repeated taps/replicas never race.
+        // a frozen session (timemachine.rs) is thawed on normal resume; when `upgrade` is requested, run a
+        // restart-upgrade so the old frozen sandbox is paused/burned and resumed on the latest image.
         if self.session_state(id).0 == "frozen" {
+            if upgrade {
+                self.restart(
+                    id,
+                    crate::sessionops::RestartRequest {
+                        upgrade: true,
+                        ..Default::default()
+                    },
+                )?;
+                return Ok(());
+            }
             return self.thaw_async(id, "Deyao (a message or an answer in the chat, or Resume)");
         }
         let unlock = self.lock(id, "starting")?;

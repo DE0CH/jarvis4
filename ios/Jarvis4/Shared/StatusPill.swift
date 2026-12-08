@@ -26,8 +26,8 @@ extension Session {
     case "failed": return ("failed", .red, false)
     case "paused": return hasSchedule ? ("scheduled", .blue, false) : ("paused", .secondary, false)
     case "approval": return ("needs approval", .blue, false)
-    // a fabric session waiting frozen: neither running nor paused (router timemachine.go)
-    case "frozen": return ("in the time machine", .blue, false)
+    // a fabric session waiting frozen: explicit Time Machine waits stay blue; idle auto-freeze is grey (Option A)
+    case "frozen": return isTimeMachineWait ? ("in the time machine", .blue, false) : ("frozen · idle", .secondary, false)
     case "starting", "initialising", "pausing", "resuming", "destroying":
       let base = ["starting": "starting…", "initialising": "initialising…", "pausing": "pausing…", "resuming": "resuming…", "destroying": "destroying…"][state] ?? state
       return (waiting.map { "\(state): \($0)" } ?? base, state == "destroying" ? .red : .orange, true)
@@ -52,7 +52,7 @@ extension Session {
     switch state {
     case "paused": hasSchedule ? "Scheduled" : "Paused"
     case "failed": "Failed"
-    case "frozen": "In the time machine"
+    case "frozen": isTimeMachineWait ? "In the time machine" : "Frozen (idle)"
     default: "Running"
     }
   }

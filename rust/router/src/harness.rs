@@ -44,6 +44,11 @@ pub const MODEL_CATALOG: &[ModelChoice] = &[
         "aviary",
     ),
     m(
+        "aviary/gemini-4-neon@claude",
+        "Gemini 4 Neon · Claude Code — Google AI Studio (USD 100/mo cap)",
+        "aviary",
+    ),
+    m(
         "aviary/deepseek/deepseek-v4.1-flash-1017",
         "DeepSeek V4.1 Flash — $0.15 / $0.60",
         "aviary",

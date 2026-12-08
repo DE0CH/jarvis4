@@ -15,6 +15,8 @@ struct Session: Identifiable, Equatable, Hashable {
   /// a fabric session in the time machine: since when, and until when (anything that arrives ends it sooner)
   var frozenSince: Date? { j["timeMachine"]["since"].string?.isoDate }
   var frozenUntil: Date? { j["timeMachine"]["until"].string?.isoDate }
+  /// explicit Time Machine waits carry `until` or `github`; idle auto-freeze has neither (Option A).
+  var isTimeMachineWait: Bool { frozenUntil != nil || j["timeMachine"]["github"].object != nil }
   var status: String? { j["status"].text }
   var harness: String { j["harness"].text ?? "aviary" }
   var model: String? { j["model"].text }

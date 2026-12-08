@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { Linking, View } from "react-native";
-import { api, ago, isTaskLine, challengeRequest, cronEvery, holderTitle, HOLDERS, HARNESS, REGION, sessionTitle, storesOf, when, type Approval, type Lease, type MessageRule, type Session, type State } from "../lib/api";
+import { api, ago, isTaskLine, isTimeMachineWait, challengeRequest, cronEvery, holderTitle, HOLDERS, HARNESS, REGION, sessionTitle, storesOf, when, type Approval, type Lease, type MessageRule, type Session, type State } from "../lib/api";
 import { useStore, setTab, getStore, pend, refresh, refreshUntil, pendUntil, settle, ask, askText, toast, failed, exclusive, BUSY_LABEL } from "../lib/store";
 import { hasShell, requestSecure } from "../lib/shell";
 import { requestGrant } from "../lib/grants";
@@ -48,8 +48,8 @@ function SessionPill({ m }: { m: Session }) {
   if (m.state === "failed") return <Pill kind="bad">failed</Pill>;
   if (m.state === "paused") return hasSchedule(m) ? <Pill kind="info">scheduled</Pill> : <Pill kind="dim">paused</Pill>;
   if (m.state === "approval") return <Pill kind="info">approve on your iPhone</Pill>;
-  // a fabric session waiting frozen (router timemachine.go): neither running nor paused
-  if (m.state === "frozen") return <Pill kind="info">in the time machine</Pill>;
+  // a fabric session waiting frozen: explicit Time Machine waits stay blue; quiet idle auto-freeze is grey (Option A)
+  if (m.state === "frozen") return isTimeMachineWait(m) ? <Pill kind="info">in the time machine</Pill> : <Pill kind="dim">frozen · idle</Pill>;
   // the pill stays short; what a pause or destroy waits on is its own wrapping line under the title (MovingDetail)
   if (MOVING[m.state]) return <Pill kind={m.state === "destroying" ? "bad" : "wait"} spin>{MOVING[m.state]}</Pill>;
   if (m.state === "started") {
@@ -69,9 +69,12 @@ function MovingDetail({ m }: { m: Session }) {
   if ((!MOVING[m.state] && !m.busy) || !m.waiting) return null;
   return <P size={1} color={m.state === "destroying" ? "red" : "amber"} mb={1} id={"session-waiting-" + m.id}>{`${m.waiting[0].toUpperCase()}${m.waiting.slice(1)}`}</P>;
 }
-// the headed sections: a paused session that will wake on its own is not "just paused"
-const GROUPS = ["Running", "In the time machine", "Scheduled", "Paused", "Failed"] as const;
-const groupOf = (m: Session): typeof GROUPS[number] => m.state === "frozen" ? "In the time machine" : m.state === "paused" ? (hasSchedule(m) ? "Scheduled" : "Paused") : m.state === "failed" ? "Failed" : "Running";
+// the headed sections: explicit Time Machine waits stay separate from quiet idle auto-freezes (Option A)
+const GROUPS = ["Running", "In the time machine", "Scheduled", "Frozen (idle)", "Paused", "Failed"] as const;
+const groupOf = (m: Session): typeof GROUPS[number] =>
+  m.state === "frozen" ? (isTimeMachineWait(m) ? "In the time machine" : "Frozen (idle)")
+  : m.state === "paused" ? (hasSchedule(m) ? "Scheduled" : "Paused")
+  : m.state === "failed" ? "Failed" : "Running";
 
 // ---- actions (never optimistic: the pending label stays until the router confirms) ----
 const pause = (id: string) => pendUntil("s:" + id, "Pausing…", () => api("POST", `api/sessions/${id}/pause`), (s) => find(s, id)?.state === "paused" || find(s, id)?.state === "failed", 120000);
@@ -136,7 +139,7 @@ export const resumeSession = (id: string) => exclusive("s:" + id, async () => {
     // a resume in another permission mode than the line's cert is a change the iPhone approves (signed)
     let a: Approval | undefined;
     // (or one the core won't answer by itself; a failed new line's start asked again is a new-session approval)
-    await refreshUntil((s) => !!(a = s.approvals.find((x) => (x.kind === "resume-upgrade" || x.kind === "new-session") && x.session === id)) || find(s, id)?.busy?.kind === "thawing" || ["started", "initialising", "failed", "paused"].includes(find(s, id)?.state || ""), 120000);
+    await refreshUntil((s) => !!(a = s.approvals.find((x) => (x.kind === "resume-upgrade" || x.kind === "kernel-source" || x.kind === "new-session") && x.session === id)) || find(s, id)?.busy?.kind === "thawing" || ["started", "initialising", "failed", "paused"].includes(find(s, id)?.state || ""), 120000);
     if (a) review(a);
     settle(30000);
   } catch (e: any) { failed(e); await refresh(false); }
@@ -157,7 +160,7 @@ const upgrade = (id: string) => exclusive("s:" + id, async () => {
   try {
     await api("POST", `api/sessions/${id}/resume`, { upgrade: true });
     let a: Approval | undefined;
-    await refreshUntil((s) => !!(a = s.approvals.find((x) => x.kind === "resume-upgrade" && x.session === id)) || find(s, id)?.state === "failed", 90000);
+    await refreshUntil((s) => !!(a = s.approvals.find((x) => (x.kind === "resume-upgrade" || x.kind === "kernel-source") && x.session === id)) || find(s, id)?.state === "failed", 90000);
     if (a) review(a); else if (hasShell) toast("No approval appeared yet — it will show in the Inbox when it does.");
   } catch (e: any) { failed(e); }
   finally { pend("s:" + id, null); }
@@ -252,7 +255,7 @@ function menuItems(m: Session): MenuItem[] {
   if (m.state === "started" || m.state === "paused") items.push(m.permissionMode === "bypass"
     ? { label: "Switch to auto mode", sub: "Permission prompts gated by the classifier", onClick: () => switchMode(m, "auto") }
     : { label: "Switch to bypass mode", sub: "No permission prompts; the iPhone allows it", onClick: () => switchMode(m, "bypass") });
-  if (m.state === "paused") items.push({ label: "Resume with latest image", sub: "Newest session image; the iPhone approves", onClick: () => upgrade(m.id) });
+  if (m.state === "paused" || m.state === "frozen") items.push({ label: "Resume with latest image", sub: "Newest session image; the iPhone approves", onClick: () => upgrade(m.id) });
   if (canCopy) items.push({ label: "Copy session id", sub: m.id, onClick: () => copyText(m.id).then(() => toast("Session id copied", "ok"), (e) => failed(e, "Could not copy: ")) });
   items.push({ label: "Destroy", sub: "Archive transcripts + ~/artifacts, then burn the machine", danger: true, onClick: () => destroySession(m.id) });
   return items;

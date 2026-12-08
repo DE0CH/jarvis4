@@ -309,11 +309,15 @@ impl Runner for FabricApi {
         let Some(f) = &i.fabric else {
             return Err(anyhow::anyhow!("a fabric machine needs its conversation"));
         };
+        let mut body = json!({"person": c.person});
+        if !i.image.is_empty() && i.image.contains("@sha256:") {
+            body["image"] = json!(i.image);
+        }
         let (_, r) = self.call(
             false,
             reqwest::Method::PUT,
             &format!("/v1/conversations/{}/sandbox", f.conversation),
-            Some(json!({"person": c.person})),
+            Some(body),
         );
         let s: Sandbox = jarvis_go::json::unmarshal(&r?)?;
         let id = fabric_machine_id(&s.id);

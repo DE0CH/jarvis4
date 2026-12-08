@@ -422,6 +422,7 @@ pub fn session_view(s: &Session, d: &Persisted) -> Map<String, Value> {
         "kernel": s.kernel.is_some(),
         "failedAt": s.failed_at,
         "lost": s.lost,
+        "timeMachine": s.time_machine,
     })
     .as_object()
     .cloned()

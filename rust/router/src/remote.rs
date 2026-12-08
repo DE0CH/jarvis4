@@ -277,19 +277,11 @@ impl Router {
         let mut all: Vec<Session> = self.st.do_(|d| {
             d.sessions
                 .values()
-                // "approval" with no pause behind it: a new session waiting for Deyao's approval, listed as "approval"
-                // (hermit-jarvis proposes one for a new conversation in the chat and holds its first message until it is
-                // up: POST /api/remotes). One that was paused and waits for its resume's approval (a restart onto a newer
-                // image) is listed as paused. A session missing here is a destroyed (or denied) one to hermit-jarvis,
-                // which then ends its conversation
+                // "approval": a new session or an image-upgrade resume waiting for Deyao's Face ID in the Inbox;
+                // always report it as "approval" (never mask it as "paused") so hermit-jarvis enters
+                // SandboxPhase::Approval instead of spamming POST /start (upgrade=false) every 10 s.
                 .filter(|s| matches(&s.harness) && s.state != "destroying")
-                .map(|s| {
-                    let mut x = s.clone();
-                    if x.state == "approval" && x.paused_at.is_some() {
-                        x.state = "paused".into();
-                    }
-                    x
-                })
+                .cloned()
                 .collect()
         });
         all.sort_by_key(|a| std::cmp::Reverse(a.created));
