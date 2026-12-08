@@ -536,7 +536,7 @@ pub fn register_devices(reg: &mut Registrar) {
         let id = req.path_value("id");
         // Never let a chat get-or-start sneak into the brief pause->resume gap of an active restart/upgrade job.
         if let Some(b) = r.ops.busy_of(&id) {
-            return write_error(w, 409, &format!("session {id} is busy ({})", b.kind));
+            return jarvis_nethttp::write_error(w, 409, &format!("session {id} is busy ({})", b.kind));
         }
         match r.resume_with_prompt(&id, false, "") {
             Err(e) => crate::schedule::schedule_err(w, &e),
