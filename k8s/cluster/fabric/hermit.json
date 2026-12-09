@@ -23,7 +23,7 @@
     "memory": "7Gi",
     "pids": 32768,
     "openFiles": 65536,
-    "maxActive": 10,
+    "maxActive": 20,
     "idleMinutes": 525600,
     "maxLifetimeHours": 8760,
     "lifetimeGraceMinutes": 60,
