@@ -109,6 +109,12 @@ pub struct LineState {
     pub repo_key_id: BTreeMap<String, i64>,
     #[serde(default)]
     pub not_sensitive: Vec<String>,
+    /// Face ID-configurable default stores auto-served to Aviary-certified sandboxes (`None` in older line states).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_stores: Option<Vec<String>>,
+    /// Conversation-scoped Face ID extra-store grants (`conversationId -> stores`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conv_grants: BTreeMap<String, Vec<String>>,
     /// a handoff's final state only: the open unlocks, so a blue/green flip keeps them (they never end by themselves)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unlocked: Option<BTreeMap<String, Option<CarriedUnlock>>>,
@@ -170,6 +176,13 @@ fn line_snapshot(g: &Inner) -> LineState {
         repo_owner: g.repo_owner.clone(),
         repo_key_id: g.repo_key_id.clone(),
         not_sensitive: g.not_sensitive.iter().cloned().collect(),
+        default_stores: Some(g.default_stores.iter().cloned().collect()),
+        conv_grants: g
+            .conv_grants
+            .iter()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
+            .collect(),
         unlocked: None,
     }
 }
@@ -580,6 +593,26 @@ pub(crate) fn restore_line(g: &mut Inner, st: &LineState, all: bool) -> Vec<Stri
         g.repo_owner = owners;
         g.repo_key_id = ids;
         g.not_sensitive = not_sensitive;
+        if let Some(ds) = &st.default_stores {
+            g.default_stores = ds.iter().filter(|s| store_name(s)).cloned().collect();
+        } else {
+            g.default_stores = super::aviary::initial_default_stores();
+        }
+        g.conv_grants = st
+            .conv_grants
+            .iter()
+            .filter(|(cid, _)| !cid.is_empty())
+            .map(|(cid, ss)| {
+                (
+                    cid.clone(),
+                    ss.iter()
+                        .filter(|s| store_name(s))
+                        .cloned()
+                        .collect::<BTreeSet<_>>(),
+                )
+            })
+            .filter(|(_, ss)| !ss.is_empty())
+            .collect();
         g.unlocked = BTreeMap::new();
         for (n, u) in st.unlocked.iter().flatten() {
             if let Some(u) = u
@@ -616,6 +649,18 @@ pub(crate) fn restore_line(g: &mut Inner, st: &LineState, all: bool) -> Vec<Stri
             g.not_sensitive.insert(s.clone());
         }
         back.push(s.clone());
+    }
+    if let Some(ds) = &st.default_stores {
+        g.default_stores = ds.iter().filter(|s| store_name(s)).cloned().collect();
+    }
+    for (cid, ss) in &st.conv_grants {
+        if cid.is_empty() {
+            continue;
+        }
+        let valid_ss: BTreeSet<String> = ss.iter().filter(|s| store_name(s)).cloned().collect();
+        if !valid_ss.is_empty() {
+            g.conv_grants.insert(cid.clone(), valid_ss);
+        }
     }
     back.sort();
     back

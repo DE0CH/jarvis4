@@ -128,20 +128,22 @@ pub fn check_filed_roster(copy: &str, payload: &str) -> Result<()> {
         }
         roles.push(m.role.as_str());
     }
-    if roles != KERNEL_ROLES {
+    let kernel_only: Vec<&str> = roles.iter().copied().filter(|r| *r != "aviary").collect();
+    let aviary_count = roles.iter().filter(|r| **r == "aviary").count();
+    if kernel_only != KERNEL_ROLES || aviary_count > 1 {
         return Err(anyhow!(
-            "payload: the members must be exactly {}, sorted",
+            "payload: the members must be exactly {} (plus optional aviary), sorted",
             KERNEL_ROLES.join(", ")
         ));
     }
     for m in &ro.retired {
-        if !KERNEL_ROLES.contains(&m.role.as_str())
+        if (!KERNEL_ROLES.contains(&m.role.as_str()) && m.role != "aviary")
             || m.role == "secrets"
             || m.signing_key.is_empty()
             || m.agreement_key.is_empty()
         {
             return Err(anyhow!(
-                "payload: a retired member that isn't a kernel component's keys (never secrets)"
+                "payload: a retired member that isn't a kernel component's or aviary's keys (never secrets)"
             ));
         }
     }
@@ -170,7 +172,10 @@ pub fn check_takeover(ro: &Roster, cur: &Roster) -> Result<()> {
         ));
     }
     for m in &cur.members {
-        if m.role != "secrets" && !ro.retired.contains(m) {
+        if m.role == "secrets" || (m.role == "aviary" && ro.member("aviary") == Some(m)) {
+            continue;
+        }
+        if !ro.retired.contains(m) {
             return Err(anyhow!(
                 "a roster of the copy that doesn't serve retires every serving member: not the {}",
                 m.role

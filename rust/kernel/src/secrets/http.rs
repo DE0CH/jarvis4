@@ -184,6 +184,37 @@ pub fn handler(c: Arc<Secrets>) -> HandlerFn {
         out(c.pull(into::<Signed>(b)?)?)
     });
 
+    route(&mut mux, "POST /aviary/names", |c, b| {
+        let cert = doc_of(b, "cert").ok_or_else(|| fail(400, "cert: signed aviary spawn cert"))?;
+        let req = doc_of(b, "request").ok_or_else(|| fail(400, "request: signed sandbox proof"))?;
+        out(c.aviary_names(&cert, &req)?)
+    });
+    route(&mut mux, "POST /aviary/pull", |c, b| {
+        let cert = doc_of(b, "cert").ok_or_else(|| fail(400, "cert: signed aviary spawn cert"))?;
+        let req = doc_of(b, "request").ok_or_else(|| fail(400, "request: signed sandbox proof"))?;
+        out(c.aviary_pull(&cert, &req)?)
+    });
+    route(&mut mux, "POST /aviary/policy", |c, b| {
+        out(c.aviary_policy(&str_of(b, "nonce"))?)
+    });
+    route(&mut mux, "POST /aviary/default-stores", |c, b| {
+        let doc = doc_of(b, "doc").ok_or_else(|| fail(400, "doc: phone-signed default-stores"))?;
+        out(c.aviary_set_default_stores(&doc)?)
+    });
+    route(&mut mux, "POST /aviary/grants/add", |c, b| {
+        let doc =
+            doc_of(b, "doc").ok_or_else(|| fail(400, "doc: phone-signed conversation-grant"))?;
+        out(c.aviary_grant_conversation(&doc)?)
+    });
+    route(&mut mux, "POST /aviary/grants/drop", |c, b| {
+        if let Some(doc) = doc_of(b, "doc") {
+            return out(c.aviary_drop_conversation_phone(&doc)?);
+        }
+        let cert = doc_of(b, "cert").ok_or_else(|| fail(400, "doc or cert+request required"))?;
+        let req = doc_of(b, "request").ok_or_else(|| fail(400, "request: signed sandbox proof"))?;
+        out(c.aviary_drop_conversation_sandbox(&cert, &req)?)
+    });
+
     let mux = Arc::new(mux);
     Arc::new(move |w: &mut W, req: &mut Req| mux.serve(w, req))
 }
