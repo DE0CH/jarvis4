@@ -1,6 +1,6 @@
 {
-  "release": "aviary-31162356ef0c",
-  "sandbox": "ghcr.io/de0ch/hermit-sandbox@sha256:55c98798269f40de32f34f7fab6d74ea535c2fa864dbcb1b2c9590c974729278",
+  "release": "aviary-926795f1a484",
+  "sandbox": "ghcr.io/de0ch/hermit-sandbox@sha256:c66c0abc711e9dd7c7f421ae7fd726d1a0aa47699e35f396e5c298d32b580c18",
   "gateway": "jarvis-ffef13e0869d",
   "gateway_sha256": "196402401557a187510bd57f0e0e364f80d83216307e567004c7dcb3c2f7a173"
 }
