@@ -798,7 +798,7 @@ fn frozen_tick_tracks_spot_evacuation_started_to_frozen_to_started() {
     r.st.do_(|d| {
         if let Some(s) = d.sessions.get_mut("sSpot") {
             // Even if recently thawed, a stale last_report (>15s) triggers evacuation polling
-            s.live = Some(crate::autopilot::Live {
+            s.live = Some(crate::autopilot::Liveness {
                 last_report: GoTime::from_unix(now.unix() - 30),
                 ..Default::default()
             });

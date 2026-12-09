@@ -458,7 +458,7 @@ fn frozen_remote_busy_is_boolean_with_busy_kind() {
             s.waiting = "waking sandbox".into();
         }
     });
-    let _busy = r.ops.begin("sFrz", "thawing");
+    r.ops.set_busy("sFrz", "thawing");
     let (code, out) = app_do(&r, "GET", "/api/remotes?harness=aviary", "", &[]);
     assert_eq!(code, 200, "{out}");
     let s = out["sessions"]
@@ -467,7 +467,11 @@ fn frozen_remote_busy_is_boolean_with_busy_kind() {
         .cloned()
         .unwrap_or_default();
     assert_eq!(s["state"], "frozen", "{s}");
-    assert_eq!(s["busy"], json!(true), "busy must be JSON boolean: {s}");
+    assert_eq!(
+        s["busy"],
+        serde_json::json!(true),
+        "busy must be JSON boolean: {s}"
+    );
     assert_eq!(s["busyKind"], "thawing", "{s}");
     assert_eq!(s["waiting"], "waking sandbox", "{s}");
 }

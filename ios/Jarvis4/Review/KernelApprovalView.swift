@@ -154,12 +154,12 @@ struct KernelApprovalView: View {
     catch { busy = nil; failure = errText(error) }
   }
 
-  private static func attachments(_ config: [String: JSON]) -> [Checks.Attachment]? {
-    let arr = config["attachments"]?.array ?? []
-    guard !arr.isEmpty else { return nil }
+  private static func attachments(_ config: [String: KernelJSON]) -> [Checks.Attachment]? {
+    guard case .array(let arr) = config["attachments"], !arr.isEmpty else { return nil }
     return arr.compactMap { j in
-      guard let name = j["name"].text, let sha = j["sha256"].text, let size = j["size"].int else { return nil }
-      return Checks.Attachment(name: name, sha256: sha, size: size)
+      guard let o = j.object, let name = o["name"]?.string, let sha = o["sha256"]?.string,
+            case .number(let n) = o["size"] else { return nil }
+      return Checks.Attachment(name: name, sha256: sha, size: Int(n))
     }
   }
 }

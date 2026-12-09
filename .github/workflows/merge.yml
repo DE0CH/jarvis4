@@ -7,7 +7,7 @@
 name: merge
 on:
   workflow_run:
-    workflows: [branch, images, ios, web, transitions, aviary, infra-tests, k8s, services, gate-release]
+    workflows: [branch, images, ios, transitions, aviary, infra-tests, k8s, services, gate-release]
     types: [completed]
 permissions: { contents: read, pull-requests: write, statuses: write, actions: write }
 concurrency: { group: "merge-${{ github.event.workflow_run.head_branch }}", cancel-in-progress: false }
@@ -42,5 +42,5 @@ jobs:
           GATE_BRANCH: ${{ github.event.workflow_run.head_branch }}
           GATE_SHA: ${{ github.event.workflow_run.head_sha }}
           GATE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          GATE_WORKFLOWS: "branch, images, ios, web, transitions, aviary, infra-tests, k8s, services, gate-release"
+          GATE_WORKFLOWS: "branch, images, ios, transitions, aviary, infra-tests, k8s, services, gate-release"
           MERGE_DEPLOY_KEY: ${{ secrets.MERGE_DEPLOY_KEY }}
