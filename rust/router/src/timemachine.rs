@@ -434,11 +434,6 @@ impl Router {
         self.freeze_with(sid, Some(d), None)
     }
 
-    /// idle auto-freeze on the fabric: freezes with no `until` (thawed on next message, wakeup, or Resume)
-    pub fn freeze_indefinite(&self, sid: &str) -> Result<TimeMachine> {
-        self.freeze_with(sid, None, None)
-    }
-
     /// Validate and mark a fabric session frozen in router state, returning `(tm, conv, hermit_body)` so callers can
     /// either call hermit synchronously (`freeze_with`) or reply HTTP 202 to the sandbox before freezing (`POST /m/api/time-machine`).
     fn prepare_freeze(

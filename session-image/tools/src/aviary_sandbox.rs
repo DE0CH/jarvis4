@@ -709,6 +709,18 @@ fn inner(p: &Paths, boot: &str, wd: &str) -> Result<ExitCode, String> {
         Some("mode=0755,uid=1000,gid=1000,size=1m"),
     )?;
     mount(wd, &format!("{new}/workspace"), None, libc::MS_BIND, None)?;
+    if Path::new("/opt/claude-env").is_dir() {
+        let dst = format!("{new}/opt/claude-env");
+        mkdirs(&dst)?;
+        mount("/opt/claude-env", &dst, None, libc::MS_BIND, None)?;
+        mount(
+            "none",
+            &dst,
+            None,
+            libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY,
+            None,
+        )?;
+    }
     if Path::new("/run/jarvis").is_dir() {
         mkdirs(&format!("{new}/run/jarvis"))?;
         mount(

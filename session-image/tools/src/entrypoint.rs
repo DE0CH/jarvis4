@@ -152,8 +152,108 @@ fn git(args: &[&str]) -> std::io::Result<std::process::Output> {
     Command::new("git").args(args).stdin(Stdio::null()).output()
 }
 
+/// Marker appended to `ws/AGENTS.md` when `claude-env` is mounted read-only at `/opt/claude-env`.
+const BAKED_CLAUDE_ENV_MARKER: &str = "<!-- jarvis:baked-claude-env -->";
+const BAKED_CLAUDE_ENV_ROOT: &str = "/opt/claude-env";
+const BAKED_CLAUDE_ENV_LINKS: [&str; 4] = [".claude", "scripts", "lessons", "lessons.md"];
+
+/// True when `name` is `claude-env`, the workspace does not already have a cloned `claude-env/.git`,
+/// and the image carries a baked copy at `<seed_root>/claude-env/.git`. Reading `/opt/claude-env` in
+/// place avoids writing 1,000+ files onto JuiceFS on every brand-new session boot.
+pub fn use_baked_claude_env_in_place(name: &str, seed_root: &Path, dir: &Path) -> bool {
+    name == "claude-env"
+        && !dir.join(".git").is_dir()
+        && seed_root.join("claude-env").join(".git").is_dir()
+}
+
+fn is_symlink_to_prefix(path: &Path, prefix: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+        && fs::read_link(path)
+            .map(|target| target.starts_with(prefix))
+            .unwrap_or(false)
+}
+
+fn ensure_baked_symlink(link: &Path, target: &Path, baked_root: &Path) -> std::io::Result<()> {
+    if !target.exists() {
+        return Ok(());
+    }
+    match fs::symlink_metadata(link) {
+        Ok(m) if m.file_type().is_symlink() => {
+            if fs::read_link(link).ok().as_deref() == Some(target) {
+                return Ok(());
+            }
+            if is_symlink_to_prefix(link, baked_root) {
+                fs::remove_file(link)?;
+            } else {
+                return Ok(());
+            }
+        }
+        Ok(_) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    std::os::unix::fs::symlink(target, link)
+}
+
+fn render_baked_agents_md(baked_root: &Path) -> Option<String> {
+    let base = fs::read_to_string(baked_root.join("AGENTS.md")).ok()?;
+    Some(format!(
+        "{}\n\n---\n\n> **Workspace note:** `DE0CH/claude-env` is mounted read-only at `{}` (with `.claude/`, `scripts/`, and `lessons/` linked into `/workspace` for fast boot). To edit and commit changes to `DE0CH/claude-env`, clone it into a working directory (e.g. `git clone https://github.com/DE0CH/claude-env.git /tmp/claude-env`).\n{BAKED_CLAUDE_ENV_MARKER}\n",
+        base.trim_end(),
+        baked_root.display()
+    ))
+}
+
+/// Wire baked `claude-env` into `ws` with a handful of metadata ops instead of copying 1,000+ files
+/// onto the workspace volume.
+///
+/// - When `other_repos` is empty: link `.claude`, `scripts`, `lessons`, `lessons.md` directly into
+///   `ws` and write `ws/AGENTS.md` with the standing rules + pointer to `DE0CH/claude-env`.
+/// - When `other_repos` is non-empty: link `ws/claude-env` -> `baked_root` (removing any stale
+///   single-repo links) so `workspace-layer` merges `claude-env` with the other repos cleanly.
+pub fn wire_baked_claude_env(
+    ws: &Path,
+    baked_root: &Path,
+    has_other_repos: bool,
+) -> Result<(), String> {
+    if has_other_repos {
+        for entry in BAKED_CLAUDE_ENV_LINKS {
+            let p = ws.join(entry);
+            if is_symlink_to_prefix(&p, baked_root) {
+                let _ = fs::remove_file(&p);
+            }
+        }
+        ensure_baked_symlink(&ws.join("claude-env"), baked_root, baked_root)
+            .map_err(|e| format!("linking claude-env: {e}"))?;
+        return Ok(());
+    }
+    let ce = ws.join("claude-env");
+    if is_symlink_to_prefix(&ce, baked_root) {
+        let _ = fs::remove_file(&ce);
+    }
+    for entry in BAKED_CLAUDE_ENV_LINKS {
+        ensure_baked_symlink(&ws.join(entry), &baked_root.join(entry), baked_root)
+            .map_err(|e| format!("linking {entry}: {e}"))?;
+    }
+    if let Some(md) = render_baked_agents_md(baked_root) {
+        let dst = ws.join("AGENTS.md");
+        let overwrite = match fs::read_to_string(&dst) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Ok(existing) => existing.contains(BAKED_CLAUDE_ENV_MARKER),
+            Err(_) => false,
+        };
+        if overwrite {
+            fs::write(&dst, md).map_err(|e| format!("writing {}: {e}", dst.display()))?;
+        }
+    }
+    Ok(())
+}
+
 /// Seed `dir` from an image-baked copy at `<seed_root>/<name>` (when `<seed_root>/<name>/.git` exists), pointing
-/// `origin` at `url` and fast-forwarding from any locally delivered bundle. Returns `true` when seeded.
+/// `origin` at `url` and fast-forwarding from any locally delivered bundle. Uses parallel `git clone` checkout
+/// instead of single-threaded `cp -a`. Returns `true` when seeded.
 pub fn seed_repo_from_image(
     seed_root: &Path,
     name: &str,
@@ -169,13 +269,21 @@ pub fn seed_repo_from_image(
         "seeding {name} from baked image {}",
         baked.display()
     ));
-    let status = Command::new("cp")
-        .args(["-a"])
-        .arg(&baked)
-        .arg(dir)
-        .stdin(Stdio::null())
-        .status();
-    if !status.is_ok_and(|s| s.success()) {
+    let baked_s = baked.to_string_lossy();
+    let d = dir.to_string_lossy();
+    let status = git(&[
+        "-c",
+        "checkout.workers=32",
+        "-c",
+        "checkout.thresholdForParallelism=1",
+        "clone",
+        "-q",
+        "--no-hardlinks",
+        "--template=",
+        &baked_s,
+        &d,
+    ]);
+    if !status.is_ok_and(|o| o.status.success()) {
         let _ = fs::remove_dir_all(dir);
         say(&format!(
             "WARN seeding {name} from {} failed; falling back to bundle",
@@ -183,7 +291,6 @@ pub fn seed_repo_from_image(
         ));
         return false;
     }
-    let d = dir.to_string_lossy();
     let _ = git(&["-C", &d, "remote", "set-url", "origin", url]);
     if nonempty(bundle) {
         let b = bundle.to_string_lossy();
@@ -200,12 +307,15 @@ pub fn seed_repo_from_image(
     true
 }
 
-fn clone_repos(ws: &Path, delivery: &Path) {
+/// Clones `SESSION_REPOS` into `ws`. Returns `true` when `claude-env` is served in-place from
+/// `/opt/claude-env` instead of being copied onto `ws`.
+fn clone_repos(ws: &Path, delivery: &Path) -> bool {
     let repos = env("SESSION_REPOS");
     if repos.is_empty() {
         say("SESSION_REPOS is empty: no repo to clone (the session runs in an empty ~/workspace)");
-        return;
+        return false;
     }
+    let mut baked_claude_env = false;
     for url in repos.split(',').map(str::trim).filter(|u| !u.is_empty()) {
         let name = repo_name(url);
         let dir = ws.join(&name);
@@ -213,6 +323,11 @@ fn clone_repos(ws: &Path, delivery: &Path) {
             say(&format!(
                 "{name} restored from the pause snapshot; not cloning"
             ));
+            continue;
+        }
+        if use_baked_claude_env_in_place(&name, Path::new("/opt"), &dir) {
+            say("using baked /opt/claude-env in place (skipping workspace copy)");
+            baked_claude_env = true;
             continue;
         }
         let bundle = delivery.join("repos").join(format!("{name}.bundle"));
@@ -266,6 +381,7 @@ fn clone_repos(ws: &Path, delivery: &Path) {
             Err(e) => say(&format!("WARN clone from bundle failed: {name}: {e}")),
         }
     }
+    baked_claude_env
 }
 
 /// SESSION_CONTENT's stores into ~/content/<store>/, fresh on every first start (unpushed changes from before a pause
@@ -356,29 +472,49 @@ pub fn run() -> Result<ExitCode, String> {
     // the real URL, so pushing works with the session's deploy key.
     let ws = home.join("workspace");
     let delivery = home.join(".jarvis-delivery");
-    clone_repos(&ws, &delivery);
+    let baked_claude_env = clone_repos(&ws, &delivery);
     if !restart && !env("SESSION_CONTENT").is_empty() {
         pull_content(&home, &delivery);
     }
     let _ = fs::remove_dir_all(&delivery);
 
+    let baked_root = Path::new(BAKED_CLAUDE_ENV_ROOT);
     let mut dirs: Vec<PathBuf> = fs::read_dir(&ws)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_dir())
+        .filter(|p| {
+            p.is_dir()
+                && !p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with('.'))
+                && !(baked_claude_env && is_symlink_to_prefix(p, baked_root))
+        })
         .collect();
     dirs.sort();
-    let wd = working_dir(&ws, &dirs);
-    // Several repos: Claude Code / Antigravity find AGENTS.md, skills, settings and hooks only in the cwd and its
-    // ancestors, so the workspace gets a layer linking to every repo's own, rewritten on every start
-    if wd == ws
-        && dirs.len() > 1
-        && let Err(e) = crate::workspace_layer::write(&ws)
-    {
-        say(&format!("WARN the workspace layer: {e}"));
-    }
+    let wd = if baked_claude_env {
+        let has_other_repos = dirs.iter().any(|p| p.join(".git").exists());
+        if let Err(e) = wire_baked_claude_env(&ws, baked_root, has_other_repos) {
+            say(&format!("WARN wiring baked claude-env: {e}"));
+        }
+        if has_other_repos && let Err(e) = crate::workspace_layer::write(&ws) {
+            say(&format!("WARN the workspace layer: {e}"));
+        }
+        ws.clone()
+    } else {
+        let wd = working_dir(&ws, &dirs);
+        // Several repos: Claude Code / Antigravity find AGENTS.md, skills, settings and hooks only in the cwd and its
+        // ancestors, so the workspace gets a layer linking to every repo's own, rewritten on every start
+        if wd == ws
+            && dirs.len() > 1
+            && let Err(e) = crate::workspace_layer::write(&ws)
+        {
+            say(&format!("WARN the workspace layer: {e}"));
+        }
+        wd
+    };
 
     if !restart {
         // Deyao's ssh (sshd + the session's <id>-ssh tunnel), once per machine, so a harness restart leaves it up
@@ -464,11 +600,11 @@ mod tests {
     }
 
     #[test]
-    fn seed_repo_from_image_copies_baked_git_repo_and_sets_origin() {
+    fn seed_repo_from_image_clones_baked_git_repo_and_sets_origin() {
         let tmp = std::env::temp_dir().join(format!("jarvis-seed-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let seed_root = tmp.join("opt");
-        let baked = seed_root.join("claude-env");
+        let baked = seed_root.join("demo-repo");
         fs::create_dir_all(&baked).unwrap();
         assert!(
             git(&["-C", &baked.to_string_lossy(), "init", "-q"])
@@ -490,14 +626,37 @@ mod tests {
             .success()
         );
         fs::write(baked.join("AGENTS.md"), "rules").unwrap();
+        assert!(
+            git(&["-C", &baked.to_string_lossy(), "add", "AGENTS.md"])
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(
+            git(&[
+                "-C",
+                &baked.to_string_lossy(),
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-q",
+                "-m",
+                "init"
+            ])
+            .unwrap()
+            .status
+            .success()
+        );
 
-        let dst = tmp.join("ws/claude-env");
+        let dst = tmp.join("ws/demo-repo");
         fs::create_dir_all(dst.parent().unwrap()).unwrap();
         let no_bundle = tmp.join("none.bundle");
         assert!(seed_repo_from_image(
             &seed_root,
-            "claude-env",
-            "https://example.test/DE0CH/demo-env.git",
+            "demo-repo",
+            "https://example.test/DE0CH/demo-repo.git",
             &dst,
             &no_bundle
         ));
@@ -513,7 +672,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             String::from_utf8_lossy(&origin.stdout).trim(),
-            "https://example.test/DE0CH/demo-env.git"
+            "https://example.test/DE0CH/demo-repo.git"
         );
 
         // Absent baked repo returns false without touching dst.
@@ -523,6 +682,66 @@ mod tests {
             "https://github.com/DE0CH/other.git",
             &tmp.join("ws/other"),
             &no_bundle
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn baked_claude_env_wires_in_place_without_copying() {
+        let tmp = std::env::temp_dir().join(format!("jarvis-baked-ce-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let seed_root = tmp.join("opt");
+        let baked = seed_root.join("claude-env");
+        fs::create_dir_all(baked.join(".git")).unwrap();
+        fs::create_dir_all(baked.join(".claude/skills")).unwrap();
+        fs::create_dir_all(baked.join("scripts")).unwrap();
+        fs::create_dir_all(baked.join("lessons")).unwrap();
+        fs::write(baked.join("AGENTS.md"), "# Standing rules\n").unwrap();
+        fs::write(baked.join("lessons.md"), "# Index\n").unwrap();
+
+        let ws = tmp.join("ws");
+        fs::create_dir_all(&ws).unwrap();
+
+        // Eligible when claude-env is baked and not already cloned in workspace.
+        assert!(use_baked_claude_env_in_place(
+            "claude-env",
+            &seed_root,
+            &ws.join("claude-env")
+        ));
+        assert!(!use_baked_claude_env_in_place(
+            "other",
+            &seed_root,
+            &ws.join("other")
+        ));
+
+        // Single-repo wiring links .claude/scripts/lessons and writes AGENTS.md with pointer note.
+        wire_baked_claude_env(&ws, &baked, false).unwrap();
+        assert_eq!(
+            fs::read_link(ws.join(".claude")).unwrap(),
+            baked.join(".claude")
+        );
+        assert_eq!(
+            fs::read_link(ws.join("scripts")).unwrap(),
+            baked.join("scripts")
+        );
+        let agents = fs::read_to_string(ws.join("AGENTS.md")).unwrap();
+        assert!(agents.contains("# Standing rules"));
+        assert!(agents.contains("DE0CH/claude-env"));
+        assert!(agents.contains(BAKED_CLAUDE_ENV_MARKER));
+        assert!(!ws.join("claude-env").exists());
+
+        // Multi-repo wiring switches to ws/claude-env symlink and cleans up single-repo links.
+        wire_baked_claude_env(&ws, &baked, true).unwrap();
+        assert_eq!(fs::read_link(ws.join("claude-env")).unwrap(), baked);
+        assert!(fs::symlink_metadata(ws.join("scripts")).is_err());
+
+        // Existing cloned claude-env/.git disables baked in-place mode (preserves resumed sessions).
+        fs::remove_file(ws.join("claude-env")).unwrap();
+        fs::create_dir_all(ws.join("claude-env/.git")).unwrap();
+        assert!(!use_baked_claude_env_in_place(
+            "claude-env",
+            &seed_root,
+            &ws.join("claude-env")
         ));
         let _ = fs::remove_dir_all(&tmp);
     }

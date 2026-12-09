@@ -142,8 +142,6 @@ pub struct PilotConfig {
     pub downgrade_lookback: TD,
     pub harness_up: TD,
     pub idle_pause_scheduled: TD,
-    pub idle_freeze_fabric: TD,
-    pub idle_freeze_fabric_scheduled: TD,
 }
 
 pub const DEFAULT_PILOT: PilotConfig = PilotConfig {
@@ -156,8 +154,6 @@ pub const DEFAULT_PILOT: PilotConfig = PilotConfig {
     downgrade_lookback: TD::minutes(15),
     harness_up: TD::minutes(4),
     idle_pause_scheduled: TD::minutes(5),
-    idle_freeze_fabric: TD::minutes(5),
-    idle_freeze_fabric_scheduled: TD::minutes(2),
 };
 
 fn is_scheduled_idle(l: &Liveness, g: Option<&Registry>) -> bool {
@@ -173,28 +169,17 @@ pub fn idle_pause_for(l: &Liveness, g: Option<&Registry>, c: &PilotConfig) -> TD
     c.idle_pause
 }
 
-/// what idle autopilot does for a session: on `fabric` (when enabled) it freezes RAM/processes in place after minutes
-/// so hermit can evict to S3 and release idle hosts; elsewhere it pauses (5 min when a future wakeup/watch is armed
-/// or after a scheduled turn, 1 h otherwise).
+/// what idle autopilot does for a session: always pauses (releases the sandbox/machine; 5 min when a future
+/// wakeup/watch is armed or after a scheduled turn, 1 h otherwise). Fabric `freeze` is reserved strictly for
+/// explicit Time Machine waits (Priority 1C) so idle sessions never upload multi-GB RAM snapshots to S3.
 pub fn idle_action_for(
-    runner: &str,
+    _runner: &str,
     l: &Liveness,
     g: Option<&Registry>,
     will_wake: bool,
     c: &PilotConfig,
 ) -> (&'static str, TD) {
     let quick = is_scheduled_idle(l, g) || will_wake;
-    if runner == "fabric"
-        && crate::fabricrunner::fabric_enabled()
-        && c.idle_freeze_fabric > TD::ZERO
-    {
-        let d = if quick && c.idle_freeze_fabric_scheduled > TD::ZERO {
-            c.idle_freeze_fabric_scheduled
-        } else {
-            c.idle_freeze_fabric
-        };
-        return ("freeze", d);
-    }
     let d = if quick && c.idle_pause_scheduled > TD::ZERO {
         c.idle_pause_scheduled
     } else {
@@ -913,18 +898,6 @@ impl Router {
                     return;
                 }
                 crate::logf!("[autopause] paused idle session {} ({})", a.session, a.name);
-                self.clear_live(&a.session, |l| l.idle_since = GoTime::default());
-            }
-            "freeze" => {
-                if let Err(e) = self.freeze_indefinite(&a.session) {
-                    crate::logf!("[autofreeze] {}: {e:#}", a.session);
-                    return;
-                }
-                crate::logf!(
-                    "[autofreeze] froze idle fabric session {} ({})",
-                    a.session,
-                    a.name
-                );
                 self.clear_live(&a.session, |l| l.idle_since = GoTime::default());
             }
             "destroy" => {

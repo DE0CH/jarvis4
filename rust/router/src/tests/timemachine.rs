@@ -458,7 +458,7 @@ fn time_machine_thaws_when_github_ci_completes() {
 }
 
 #[test]
-fn idle_autopilot_freezes_fabric_and_spot_budget_rates() {
+fn idle_autopilot_pauses_fabric_and_spot_budget_rates() {
     use crate::autopilot::{DEFAULT_PILOT, Liveness, idle_action_for};
     use crate::awsbudget::{AWS_FABRIC_REGION, aws_instance_rate, aws_instance_rate_for};
 
@@ -466,10 +466,10 @@ fn idle_autopilot_freezes_fabric_and_spot_budget_rates() {
     let _f = FakeHermit::install("ready");
     let l = Liveness::default();
     let (act, dur) = idle_action_for("fabric", &l, None, false, &DEFAULT_PILOT);
-    assert_eq!(act, "freeze");
-    assert_eq!(dur, DEFAULT_PILOT.idle_freeze_fabric);
+    assert_eq!(act, "pause");
+    assert_eq!(dur, DEFAULT_PILOT.idle_pause);
 
-    let (act_w, dur_w) = idle_action_for("aws", &l, None, true, &DEFAULT_PILOT);
+    let (act_w, dur_w) = idle_action_for("fabric", &l, None, true, &DEFAULT_PILOT);
     assert_eq!(act_w, "pause");
     assert_eq!(dur_w, DEFAULT_PILOT.idle_pause_scheduled);
 
