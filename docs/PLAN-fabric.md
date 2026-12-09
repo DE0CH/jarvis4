@@ -6,7 +6,13 @@ sandboxd, the AMI recipe, hermit's scaler and placement), unmodified. What diffe
 session's git repository and its own CLAUDE.md, skills and settings, not a managed CLAUDE.md. The existing kinds
 (Fly machines, AWS machines, every harness on them) keep their code paths and tests; nothing of theirs changes.
 
-Status (2026-11-20): live. New session offers the runner `fabric`; the kernel release, the router's
+Status (2026-12-09): live and evolved beyond the original 2026-11-17 plan (Fly was retired 2026-12-06):
+- **Fast boot (Priority 0):** `session-image` reads `/opt/claude-env` in place (ro-bound into the sandbox) and runs explicit `git clone` calls in parallel.
+- **Idle-pause vs Time Machine freeze (Priority 1C):** idle fabric sessions auto-pause rather than freeze; only explicit `time-machine` calls enter `frozen` (excluded from `maxActive` slots).
+- **Kernel trusts Aviary (Wave 2):** `kernel/secrets` verifies Aviary's P-256 spawn cert against `role: "aviary"` on the root-signed roster, auto-serves `default_stores` (editable in Jarvis Key iOS), and gates extra/sensitive stores on conversation-scoped Face ID grants via stateless `vault-secret`/`session-secret` (`ECDH-P256 + HKDF-SHA256 + AES-256-GCM`), enabling a slim 2-binary kernel (`secrets` + `minter`) once legacy conversations drain.
+- **Unified NVMe + same-region S3 storage & Spot resilience (Priorities 1D–1E):** `hermit` supports `sandbox.storage.backend = "nvmeS3"` (host-local NVMe `/workspace` synced to same-region S3, retiring JuiceFS), multi-AZ diversified NVMe Spot pools (`subnets[]`, `instanceTypes[]`, rebalance cooldowns, On-Demand fallback), dual-bucket freeze/thaw, 8-way concurrent image pulls, and generational checkpoints with rollback.
+
+Original status (2026-11-20): live. New session offers the runner `fabric`; the kernel release, the router's
 `FABRIC_HERMIT_URL`, the freeze and the time machine are on; aviary's deploy run (DE0CH/aviary docs/DEPLOY.md) writes
 the fabric's pin (`k8s/cluster/fabric`), and `fabric-ami.yml` bakes the hosts' AMI with `fabric-aws` built from that
 aviary commit. Before every merge aviary's CI runs the fabric replica (`ci.yml` `replica-fabric`: `rust/e2e-kernel`
