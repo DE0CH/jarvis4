@@ -247,9 +247,13 @@ final class Jarvis4UITests: JarvisUITestCase {
     if wait(el("open-kernel"), 15, "Settings → Kernel") {
       el("open-kernel").tap()
       arrives(el("kernel-configured"), 15, "Kernel status")
-      XCTAssertTrue(said(el("kernel-configured")).contains("Yes"))
-      XCTAssertTrue(said(el("kernel-roster")).contains("Signed"))
-      XCTAssertTrue(said(el("kernel-root")).contains("Signed"))
+      let kernelDeadline = Date().addingTimeInterval(15)
+      while Date() < kernelDeadline && (!said(el("kernel-configured")).contains("Yes") || !said(el("kernel-roster")).contains("Signed") || !said(el("kernel-root")).contains("Signed")) {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+      }
+      XCTAssertTrue(said(el("kernel-configured")).contains("Yes"), "[\(tag)] kernel-configured: \(said(el("kernel-configured")))")
+      XCTAssertTrue(said(el("kernel-roster")).contains("Signed"), "[\(tag)] kernel-roster: \(said(el("kernel-roster")))")
+      XCTAssertTrue(said(el("kernel-root")).contains("Signed"), "[\(tag)] kernel-root: \(said(el("kernel-root")))")
       shot("kernel-ready")
       back()
     }
