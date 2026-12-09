@@ -582,6 +582,7 @@ pub const CALL_RULES: &[(&str, CallRule)] = &[
     ("GET /api/runners", CallRule::Body), // runners.go: the Hetzner runners, each with its session
     ("GET /api/fabric/ops/", CallRule::Body), // fabricops.rs: the fabric hermit's operator page
     ("GET /api/fabric/ops/snapshot", CallRule::Body),
+    ("GET /api/ops", CallRule::Body), // ops.rs: read-only ops summary for chat.deyaochen.com/ops/
     ("POST /api/runners/{id}/delete", CallRule::Body), // only a runner no session at work owns
     ("GET /api/models", CallRule::Body),
     ("GET /api/policy", CallRule::Body),

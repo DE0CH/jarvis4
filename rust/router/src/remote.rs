@@ -302,7 +302,8 @@ impl Router {
                                 o.insert("timeMachine".into(), json!(tm));
                             }
                             if let Some(b) = self.ops.busy_of(&s.id) {
-                                o.insert("busy".into(), json!(b.kind));
+                                o.insert("busy".into(), json!(true));
+                                o.insert("busyKind".into(), json!(b.kind));
                             }
                             if !s.waiting.is_empty() {
                                 o.insert("waiting".into(), json!(s.waiting));

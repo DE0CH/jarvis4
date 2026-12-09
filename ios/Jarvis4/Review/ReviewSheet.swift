@@ -9,7 +9,6 @@ struct ReviewSheet: View {
   var body: some View {
     NavigationStack {
       switch request {
-      case .newSession: NewSessionView()
       case .approval(let id, let inbox): ApprovalView(approvalId: id, inbox: inbox, request: request)
       case .grant(let g, let inbox): GrantReviewView(ask: g, inbox: inbox, request: request)
       case .unlock(let s, let label, let inbox): UnlockReviewView(sessionId: s, label: label, inbox: inbox, request: request)

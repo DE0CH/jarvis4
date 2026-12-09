@@ -275,20 +275,24 @@ impl Router {
             std::thread::sleep(BB_TICK_EVERY);
         }
     }
+    /// the leader's Browserbase spend view, else this replica's own
+    pub fn load_bb_budget_view(&self) -> Value {
+        let mut v = BB_VIEW
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .map(Value::Object)
+            .unwrap_or(Value::Null);
+        if let Some(b) = self.st.read_doc(BB_VIEW_DOC)
+            && let Ok(x) = serde_json::from_slice::<Value>(&b)
+        {
+            v = x;
+        }
+        v
+    }
 }
 
 /// /api/state's browserbaseBudget (features.rs state hooks)
 pub fn bb_state_hook(r: &Arc<Router>, out: &mut Map<String, Value>) {
-    let mut v = BB_VIEW
-        .lock()
-        .ok()
-        .and_then(|g| g.clone())
-        .map(Value::Object)
-        .unwrap_or(Value::Null);
-    if let Some(b) = r.st.read_doc(BB_VIEW_DOC)
-        && let Ok(x) = serde_json::from_slice::<Value>(&b)
-    {
-        v = x;
-    }
-    out.insert("browserbaseBudget".into(), v);
+    out.insert("browserbaseBudget".into(), r.load_bb_budget_view());
 }

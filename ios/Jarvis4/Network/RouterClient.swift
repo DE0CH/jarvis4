@@ -130,18 +130,9 @@ final class RouterClient: NSObject, ASWebAuthenticationPresentationContextProvid
   }
   func get(_ path: String) async throws -> JSON { try await call("GET", path) }
 
-  // ---- first-prompt attachments (rust/router/src/uploads.rs) ----
-  /// the router's record of one uploaded file: the name it made safe, the size it stored
-  struct Uploaded: Decodable { let name: String; let size: Int; let isImage: Bool }
   /// RFC 3986 unreserved characters (ASCII only: a header value and a URL path segment)
   static func escaped(_ s: String) -> String {
     s.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")) ?? s
-  }
-  /// one file of New session's attachments, staged on the router under `id` (the form's upload id)
-  func upload(id: String, name: String, data: Data) async throws -> Uploaded {
-    let (status, out) = try await raw("POST", "api/uploads", upload: data, headers: ["x-upload-id": id, "x-upload-name": Self.escaped(name)], timeout: 300)
-    guard (200..<300).contains(status) else { throw Self.failure("POST", "api/uploads", status, out) }
-    return try JSONDecoder().decode(Uploaded.self, from: out)
   }
   /// a staged file of a session not started yet (the approval page hashes it against the signed config)
   func attachment(session: String, name: String) async throws -> Data {
@@ -166,10 +157,6 @@ final class RouterClient: NSObject, ASWebAuthenticationPresentationContextProvid
   // ---- the core, relayed: every answer checked against the pinned core key ----
   func stores() async throws -> [StoreView] { try await storesDoc().stores }
 
-  /// the content stores (rust/router/src/content.rs): name, file count, bytes
-  struct ContentStoreDTO: Decodable, Identifiable, Hashable { let name: String; let files: Int; let bytes: Int; var id: String { name } }
-  private struct ContentList: Decodable { let stores: [ContentStoreDTO] }
-  func contentStores() async throws -> [ContentStoreDTO] { try await json("GET", "api/content", as: ContentList.self).stores }
   /// who signs the store documents: the kernel's secrets on a box with no core (router storeCore: the store calls go
   /// there), else the core
   private func storesKey() async throws -> String {

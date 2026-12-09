@@ -41,12 +41,11 @@ targets:
         PRODUCT_NAME: Jarvis4
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Jarvis4/Info.plist
-        INFOPLIST_KEY_CFBundleDisplayName: "Jarvis 4"
+        INFOPLIST_KEY_CFBundleDisplayName: "Jarvis Key"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
-        INFOPLIST_KEY_NSCameraUsageDescription: "The camera takes a photo to send with a new session's first prompt."
-        INFOPLIST_KEY_NSFaceIDUsageDescription: "Face ID approves what Jarvis 4 asks you to sign and unlocks secret stores."
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "Face ID approves what Jarvis Key asks you to sign and unlocks secret stores."
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # iPhone and iPad

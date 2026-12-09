@@ -68,11 +68,7 @@ pub struct TimeMachine {
     pub waking_since: Option<GoTime>,
     /// true once `frozen_tick` has observed hermit report `frozen` or `starting`, so an in-flight async freeze
     /// (while hermit still reports `ready`) is not mistaken for a thaw
-    #[serde(
-        rename = "confirmedFrozen",
-        default,
-        skip_serializing_if = "is_false"
-    )]
+    #[serde(rename = "confirmedFrozen", default, skip_serializing_if = "is_false")]
     pub confirmed_frozen: bool,
 }
 
@@ -855,18 +851,27 @@ impl Router {
     /// marks each frozen session hermit runs again as back (once the async freeze has settled), marks one hermit no
     /// longer has as failed, thaws any overdue `until` timer as a safety net, and polls GitHub CI wake conditions.
     pub fn frozen_tick(&self) {
-        // Reconcile split-brain: a `started` fabric session (not just thawed) whose sandbox is actually `frozen`
-        // at hermit is moved back to `frozen` so the next chat message or Resume thaws it cleanly.
+        // Reconcile split-brain and unilateral Spot evacuation/migration: a `started` fabric session
+        // (not just thawed, or whose live last_report is >15s old) whose sandbox is actually `frozen` or `starting`
+        // at hermit is moved to `frozen` with `waking_since` + `phase` so hermit-jarvis + magpie keep the active
+        // turn alive instead of aborting on sandbox.unreachable.
         let started: Vec<(String, String)> = self.st.read(|p| {
             p.sessions
                 .iter()
                 .filter(|(_, s)| {
-                    s.state == "started"
-                        && s.runner == "fabric"
-                        && s.time_machine
-                            .as_ref()
-                            .and_then(|tm| tm.back)
-                            .is_none_or(|b| b.since() >= time::Duration::seconds(60))
+                    if s.state != "started" || s.runner != "fabric" {
+                        return false;
+                    }
+                    let report_stale = s.live.as_ref().is_some_and(|l| {
+                        !l.last_report.is_zero()
+                            && l.last_report.since() > time::Duration::seconds(15)
+                    });
+                    let not_just_thawed = s
+                        .time_machine
+                        .as_ref()
+                        .and_then(|tm| tm.back)
+                        .is_none_or(|b| b.since() >= time::Duration::seconds(60));
+                    not_just_thawed || report_stale
                 })
                 .filter_map(|(id, s)| {
                     s.fabric
@@ -879,12 +884,17 @@ impl Router {
             if self.busy(&id) {
                 continue;
             }
-            let Ok((st, _)) = hermit_sandbox_info(&conv) else {
+            let Ok((st, hermit_phase)) = hermit_sandbox_info(&conv) else {
                 continue;
             };
-            if st == "frozen" {
+            if matches!(st.as_str(), "frozen" | "starting") {
                 let now = GoTime::now().utc();
                 let mut fixed = false;
+                let phase = if hermit_phase.is_empty() && st == "starting" {
+                    "starting".to_string()
+                } else {
+                    hermit_phase.clone()
+                };
                 self.st.do_(|p| {
                     if let Some(s) = p.sessions.get_mut(&id)
                         && s.state == "started"
@@ -892,6 +902,9 @@ impl Router {
                         s.state = "frozen".into();
                         s.time_machine = Some(TimeMachine {
                             since: now,
+                            until: None,
+                            waking_since: Some(now),
+                            phase: phase.clone(),
                             confirmed_frozen: true,
                             ..Default::default()
                         });
@@ -900,7 +913,7 @@ impl Router {
                 });
                 if fixed {
                     crate::logf!(
-                        "[time-machine] {id} reconciled split-brain: fabric sandbox is frozen"
+                        "[time-machine] {id} reconciled fabric sandbox state={st} phase={phase}"
                     );
                 }
             }

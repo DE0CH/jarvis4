@@ -94,7 +94,6 @@ pub fn test_config(dir: &std::path::Path) -> Config {
     Config {
         no_access: true,
         data_dir: dir.display().to_string(),
-        web_dir: dir.join("web").display().to_string(),
         ..Default::default()
     }
 }

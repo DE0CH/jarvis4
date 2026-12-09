@@ -388,8 +388,8 @@ fn setup_destroy_archives() {
     ); // one .tar.gz that opens
 }
 
-/// The iPhone app and the web page each name every Inbox kind the router files (Deyao, 2026-10-21: an Inbox outcome
-/// waiting as a "message" showed in an older app build as "New session"). Their fallback for an unknown kind says so.
+/// The iPhone app (Jarvis Key) names every Inbox kind the router files (Deyao, 2026-10-21: an Inbox outcome
+/// waiting as a "message" showed in an older app build as "New session"). Its fallback for an unknown kind says so.
 #[test]
 fn every_inbox_kind_is_known_to_the_apps() {
     use crate::inbox::*;
@@ -412,8 +412,6 @@ fn every_inbox_kind_is_known_to_the_apps() {
     };
     let ios_title = read("ios/Jarvis4/Review/BatchReviewView.swift");
     let ios_pill = read("ios/Jarvis4/Inbox/InboxView.swift");
-    let web_title = read("app/src/lib/inbox.ts");
-    let web_pill = read("app/src/views/Inbox.tsx");
     for k in kinds {
         let q = regex::escape(k);
         let re = |p: String| regex::Regex::new(&p).unwrap_or_else(|_| unreachable!());
@@ -425,22 +423,10 @@ fn every_inbox_kind_is_known_to_the_apps() {
             re(format!(r#""{q}": ""#)).is_match(&ios_pill),
             "{k}: iOS kind pill"
         );
-        assert!(
-            re(format!(r#"case "{q}""#)).is_match(&web_title),
-            "{k}: web title"
-        );
-        assert!(
-            re(format!(r#"(?:"{q}"|\b{q}): ""#)).is_match(&web_pill),
-            "{k}: web kind pill"
-        );
     }
     assert!(
         ios_title.contains(r#"default: return "Unknown request"#),
         "the iOS app's fallback must say so"
-    );
-    assert!(
-        web_title.contains("return `Unknown request"),
-        "the web page's fallback must say so"
     );
 }
 

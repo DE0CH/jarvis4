@@ -84,7 +84,7 @@ drop_ami() {
 
 bake() {
   region=$1 image=$2
-  [[ $image =~ ^ghcr\.io/de0ch/jarvis4-session(-fabric)?(:[a-z0-9.-]+)?@sha256:[0-9a-f]{64}$ ]] || { fail "not a pinned session image: $image"; exit 1; }
+  [[ $image =~ ^ghcr\.io/de0ch/(jarvis4-session(-fabric)?|claude-env-fabric)(:[a-z0-9.-]+)?@sha256:[0-9a-f]{64}$ ]] || { fail "not a pinned session image: $image"; exit 1; }
   have=$(aws ec2 describe-images --region "$region" --owners self --filters "Name=tag:$IMAGE_TAG,Values=$image" Name=state,Values=available --query 'Images[0].ImageId' --output text)
   if [[ $have == ami-* ]]; then log "baked already: $have"; echo "$have"; return; fi
   flatcar=$(jq -r --arg r "$region" '.amis[$r]' "$here/flatcar.json")

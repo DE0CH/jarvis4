@@ -48,6 +48,9 @@ fn main() {
         ["vectors"] => kernel::vectors(),
         ["fakekernel", addr] => kernel::fakekernel(addr, None),
         ["fakekernel", addr, router] => kernel::fakekernel(addr, Some(router)),
+        ["kernel-bridge", addr, secrets_bin, keys_dir] => {
+            kernel::kernel_bridge(addr, Path::new(secrets_bin), Path::new(keys_dir))
+        }
         ["standins", w] => standins(Path::new(w)),
         ["s3-fresh", w] => s3_fresh(Path::new(w)),
         ["core-loop", w, log] => core_loop(Path::new(w), Path::new(log), STANDIN_MURL),
@@ -336,7 +339,6 @@ fn standins(w: &Path) -> Result<()> {
         );
     }
     fs::create_dir_all(w.join("router-data"))?;
-    fs::create_dir_all(w.join("web"))?;
     fs::write(
         w.join("policy.json"),
         r#"{"harnesses":{"antigravity":{"stores":["antigravity-auth"]}}}"#,
@@ -353,7 +355,6 @@ fn standins(w: &Path) -> Result<()> {
         .env("NO_ACCESS", "1")
         .env("CORE_URL", format!("http://{CORE}"))
         .env("DATA_DIR", w.join("router-data"))
-        .env("WEB_DIR", w.join("web"))
         .env("POLICY_FILE", w.join("policy.json"))
         .env("TASKS_DIR", root.join("tasks"))
         .env("ADDR", format!("127.0.0.1:{port}"))

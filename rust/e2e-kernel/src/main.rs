@@ -647,9 +647,7 @@ fn steps(root: &Path, w: &Path, cl: &Arc<Mutex<Cleanup>>) -> Result<()> {
         "the router's database",
     )?;
     let data = w.join("data");
-    let web = w.join("web");
     fs::create_dir_all(&data)?;
-    fs::create_dir_all(&web)?;
     // the router in its own mount namespace, whose /etc/hosts names the kernel's components
     let me = std::env::current_exe()?;
     let path = std::env::var("PATH").unwrap_or_default();
@@ -671,7 +669,6 @@ fn steps(root: &Path, w: &Path, cl: &Arc<Mutex<Cleanup>>) -> Result<()> {
         kv("ADDR", &ROUTER),
         kv("MACHINE_ADDR", &net.machine_addr),
         kv("DATA_DIR", &data),
-        kv("WEB_DIR", &web),
         kv("POLICY_FILE", &policy),
         kv("TASKS_DIR", &root.join("tasks")),
         kv("SESSION_IMAGE", &image),

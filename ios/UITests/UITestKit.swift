@@ -1,8 +1,9 @@
+import CryptoKit
 import XCTest
 
-/// What every UI test of the native app shares: elements by accessibility id, waits that leave evidence, the blank-screen
-/// checks (a screen with no navigation bar, tab bar or sheet for over 1.5 s, or a near-uniform screenshot), tabs and
-/// the app's alerts.
+/// What every UI test of Jarvis Key shares: elements by accessibility id, waits that leave evidence, the blank-screen
+/// checks (a screen with no navigation bar, tab bar or sheet for over 1.5 s, or a near-uniform screenshot), tabs,
+/// alerts, and kernel first-launch recovery against `ios-ci kernel-bridge`.
 class JarvisUITestCase: XCTestCase {
   let app = XCUIApplication()
   let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -66,10 +67,7 @@ class JarvisUITestCase: XCTestCase {
   /// something the app draws is on screen: a navigation bar, the tab bar, or an alert
   var somethingDrawn: Bool { app.navigationBars.firstMatch.exists || app.tabBars.firstMatch.exists || app.alerts.firstMatch.exists }
   /// after a transition: `target` must come up within `s` seconds, and the screen may never be blank (nothing drawn)
-  /// for longer than `blank` seconds on the way. One look a second: each look is an accessibility snapshot made on the
-  /// app's main thread (0.3-0.7 s on CI's simulator once a WebView is on screen), and looking every 150 ms kept that
-  /// thread busy, so WebKit's navigation step there waited: the terminal page's body came 21 s after its headers and
-  /// "the terminal page didn't come up within 30 s" (ios run 44784534776, 2026-11-20; the page loaded 3 s after).
+  /// for longer than `blank` seconds on the way.
   @discardableResult func arrives(_ target: XCUIElement, _ s: TimeInterval, _ what: String, blank: TimeInterval = 1.5) -> Bool {
     let until = Date().addingTimeInterval(s)
     var blankSince: Date?
@@ -99,21 +97,10 @@ class JarvisUITestCase: XCTestCase {
     tab(name)
     let b = app.tabBars.buttons[name]
     if b.exists { b.tap(); usleep(600_000) }
-    // a second tap on the tab pops to its root on iOS, but not always while the switch is still animating
-    // (replica run 38188675401): back out of whatever is still open
     for _ in 0..<4 {
       let back = app.navigationBars.buttons["BackButton"].firstMatch
       guard back.waitForExistence(timeout: 1) else { break }
       back.tap(); usleep(600_000)
-    }
-  }
-  /// the Sessions tab at its list: switching tabs keeps each tab's place (as on iOS), so a session page left open there is
-  /// backed out of
-  func sessionsList() {
-    tab("Sessions")
-    for _ in 0..<4 where !el("newBtn").waitForExistence(timeout: 2) {
-      let b = app.navigationBars.buttons["BackButton"].firstMatch
-      if b.exists { b.tap() } else { back() }
     }
   }
   /// back one screen in the current navigation stack
@@ -134,24 +121,8 @@ class JarvisUITestCase: XCTestCase {
     b.tap()
     return true
   }
-  /// a Form picker: open it, choose an option
-  func pick(_ pickerId: String, _ option: String) {
-    let p = el(pickerId)
-    guard wait(p, 10, "picker \(pickerId)") else { return }
-    p.tap()
-    let o = app.buttons.matching(NSPredicate(format: "label == %@", option)).firstMatch
-    if o.waitForExistence(timeout: 5) { o.tap() } else {
-      let c = app.collectionViews.buttons[option].firstMatch
-      if c.waitForExistence(timeout: 3) { c.tap() } else { XCTFail("[\(tag)] no option \(option) in \(pickerId)"); note("tree-pick-\(pickerId)", app.debugDescription) }
-    }
-  }
-  /// one character at a time (a burst into a URL keyboard can reorder characters)
-  /// tap a field until it has the keyboard (a tap right after a scroll can land while the form still moves: "Neither
-  /// element nor any descendant has keyboard focus", walkthrough run 38347022232), then type
   func focusAndType(_ e: XCUIElement, _ text: String) {
     for _ in 1...4 {
-      // left under the navigation bar by the scroll up (ns-title at y 27 in run 38358382751): drag the form down a
-      // little, never a full swipe (one at the top pulls the sheet away)
       if e.exists && e.frame.minY < 140 {
         let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)), b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
         a.press(forDuration: 0.1, thenDragTo: b)
@@ -164,55 +135,21 @@ class JarvisUITestCase: XCTestCase {
     }
     e.typeText(text)
   }
-  /// turn a CheckRow (a picked/unpicked row) on or off and confirm it took. New session's stores sit under the
-  /// keyboard right after the title is typed, and a tap there never picked the row (gmail in walkthrough runs
-  /// 41759948902 light, 41810155475 dark and 41837091525 both: no sensitive warning, the row then scrolled away). So:
-  /// Return first (the keyboard goes), bring the row into the middle of the screen with a slow drag (a full swipe at
-  /// the top of a sheet pulls the sheet away), let it settle, tap, and tap again only if it did not take.
-  @discardableResult func setChecked(_ e: XCUIElement, _ on: Bool) -> Bool {
-    if app.keyboards.firstMatch.exists {
-      app.typeText("\n")
-      if !gone(app.keyboards.firstMatch, 5) { note("keyboard-stays", app.debugDescription) }
-    }
-    if !e.exists { scrolledUpTo(e, max: 3) }
-    var log: [String] = []
-    for _ in 1...6 {
-      guard e.exists else { break }
-      if e.isSelected == on { return true }
-      let h = app.frame.height, f = e.frame
-      log.append("frame \(f) hittable \(e.isHittable) keyboard \(app.keyboards.firstMatch.exists)")
-      if f.midY > h * 0.7 || f.midY < h * 0.2 {
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 0, dy: max(-300, min(300, h * 0.45 - f.midY)))))
-        sleep(1)
-        continue
-      }
-      // at its centre, settled: no scroll-to-visible of XCUITest's own, which moved the form again
-      e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-      let until = Date().addingTimeInterval(3)
-      while e.exists && e.isSelected != on && Date() < until { usleep(300_000) }
-    }
-    let ok = e.exists && e.isSelected == on
-    if !ok { note("set-checked", log.joined(separator: "\n") + "\n\n" + app.debugDescription) }
-    return ok
-  }
   func slowType(_ e: XCUIElement, _ text: String) { for ch in text { e.typeText(String(ch)); usleep(120_000) } }
-  /// scroll the current list until `e` is there (a Form draws rows lazily), then back to the top
   @discardableResult func scrolledTo(_ e: XCUIElement, max: Int = 6) -> Bool {
     var n = 0
     while !e.exists && n < max { app.swipeUp(); n += 1 }
     return e.exists
   }
-  /// scroll back up until `e` shows; stops as soon as it does, since one more swipe down at the top of a sheet
-  /// pulls the sheet away
   @discardableResult func scrolledUpTo(_ e: XCUIElement, max: Int = 6) -> Bool {
     var n = 0
     while !e.exists && n < max { app.swipeDown(velocity: .slow); n += 1 }
     return e.exists
   }
+  func isOn(_ e: XCUIElement) -> Bool { (e.value as? String) == "1" || e.isSelected }
+
   /// Settings → Encrypted backup: download (the signatures checked, nothing opened), then Save file… opens the system
-  /// share sheet, which is closed again. Returns whether every signature was valid; `stores` = how many stores the
-  /// page should count.
+  /// share sheet, which is closed again.
   @discardableResult func downloadBackup(stores: Int? = nil) -> Bool {
     tabRoot("Settings")
     scrolledTo(el("open-backup"))
@@ -230,7 +167,6 @@ class JarvisUITestCase: XCTestCase {
     let ok = valid.exists
     shot("backup-checked")
     if scrolledTo(el("backup-share")) {
-      // the system share sheet (UIActivityViewController): its list, its close button or the Save to Files action
       let sheet = [app.otherElements["ActivityListView"], app.buttons["Close"], app.buttons["close"],
                    app.cells.matching(NSPredicate(format: "label CONTAINS 'Save to Files'")).firstMatch,
                    app.buttons.matching(NSPredicate(format: "label CONTAINS 'Save to Files'")).firstMatch]
@@ -250,29 +186,10 @@ class JarvisUITestCase: XCTestCase {
     back()
     return ok
   }
-  func isOn(_ e: XCUIElement) -> Bool { (e.value as? String) == "1" || e.isSelected }
 
-  // ---- the router on the runner (the test reads payloads; the app checks signatures) ----
-  func corePayload(_ path: String, _ field: String) -> [[String: Any]] {
-    var r = URLRequest(url: URL(string: "http://127.0.0.1:18080/" + path)!)
-    r.httpMethod = "POST"; r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    r.httpBody = Data(#"{"nonce":"0123456789abcdef0123456789abcdef"}"#.utf8)
-    nonisolated(unsafe) var out: [[String: Any]] = []
-    let done = DispatchSemaphore(value: 0)
-    URLSession.shared.dataTask(with: r) { data, _, _ in
-      if let data, let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let p = doc["payload"] as? String,
-         let pj = try? JSONSerialization.jsonObject(with: Data(p.utf8)) as? [String: Any], let st = pj[field] as? [[String: Any]] { out = st }
-      done.signal()
-    }.resume()
-    _ = done.wait(timeout: .now() + 20)
-    return out
-  }
-  func coreStores() -> [[String: Any]] { corePayload("api/core/stores", "stores") }
-  func coreUnlocked() -> [[String: Any]] { corePayload("api/core/unlocked", "unlocked") }
-
-  /// any call to the router on the runner: status and body
-  func routerRaw(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:]) -> (Int, Data) {
-    var r = URLRequest(url: URL(string: "http://127.0.0.1:18080/" + path)!)
+  // ---- HTTP helpers against the local router and kernel-bridge on the CI runner ----
+  func rawHTTP(_ urlString: String, method: String, body: Data? = nil, headers: [String: String] = [:]) -> (Int, Data) {
+    var r = URLRequest(url: URL(string: urlString)!)
     r.httpMethod = method; r.httpBody = body
     for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
     nonisolated(unsafe) var out: (Int, Data) = (0, Data())
@@ -282,113 +199,100 @@ class JarvisUITestCase: XCTestCase {
     return out
   }
 
-  /// New session: one image added from Photos (ios.yml's walkthrough and replica put a test image in the library with
-  /// `simctl addmedia`), the picker driven as a person would; the clipboard's PasteButton when the picker shows no photo.
-  /// The attachment's name on the page, nil when none arrived.
-  @discardableResult func attachImage() -> String? {
-    let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'ns-attachment-' AND NOT (identifier BEGINSWITH 'ns-attachment-remove-')")).firstMatch
-    let add = el("ns-attach-photos")
-    if wait(add, 10, "Add from Photos") {
-      add.tap()
-      sleep(3)
-      shot("photos-picker", checkBlank: false)
-      // the picker runs out of process; its grid is reachable through the app's tree: photos are Images
-      // "PXGGridLayout-Info" labelled "Photo, <date>", newest first (the one simctl addmedia added)
-      let photo = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
-      if photo.waitForExistence(timeout: 60) {
-        photo.tap()
-        // with more than one allowed, the picker's confirm button (identifier "Add", label "Done") ends the pick
-        let done = app.buttons.matching(identifier: "Add").firstMatch
-        if done.waitForExistence(timeout: 10) { done.tap() } else { note("tree-photos-no-add", app.debugDescription) }
-      } else {
-        note("tree-photos-picker", app.debugDescription)
-        // a picker stuck on "Loading…" (replica run 38393761270) has no tree to find its close button in: tap its X
-        // (top left of the sheet) by position, then swipe the sheet down, so the Paste fallback below can reach the
-        // page. Both only while the page is covered: the page's own Cancel sits where the X is
-        if !add.isHittable { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 37, dy: 109)).tap(); sleep(2) }
-        if !add.isHittable {
-          app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
-          sleep(2)
-        }
-        shot("photos-picker-closed", checkBlank: false)
-      }
-    }
-    if !row.waitForExistence(timeout: 30) {
-      // the clipboard: a test image, then the page's Paste button (no paste prompt for PasteButton)
-      UIPasteboard.general.image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48)).image { c in
-        UIColor.systemRed.setFill(); c.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
-        UIColor.systemBlue.setFill(); c.fill(CGRect(x: 16, y: 12, width: 32, height: 24))
-      }
-      let paste = el("ns-attach-paste")
-      if wait(paste, 10, "the Paste button") { paste.tap() }
-    }
-    guard wait(row, 30, "an image attached on New session") else { return nil }
-    sleep(1)
-    shot("new-session-image")
-    return String(row.identifier.dropFirst("ns-attachment-".count))
+  func routerRaw(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:]) -> (Int, Data) {
+    rawHTTP("http://127.0.0.1:18080/" + path, method: method, body: body, headers: headers)
   }
 
-  /// Reset or recover at first launch: Recover with the kit (the core is empty)
-  func recoverAtLaunch(_ kit: String) -> Bool {
-    guard wait(el("setup-state-empty"), 90, "setup page: the core is empty") else { return false }
-    el("setup-choose-recover").tap()
-    guard wait(el("setup-kit-field"), 15, "recovery kit field") else { return false }
-    el("setup-kit-field").tap(); el("setup-kit-field").typeText(kit)
-    el("setup-recover-go").tap()
-    guard wait(el("setup-done"), 120, "recovered") else { return false }
-    el("secure-back").tap()
-    return arrives(el("newBtn"), 60, "the session list after setup")
+  func routerJSON(_ method: String, _ path: String, _ body: String? = nil) -> (Int, [String: Any]) {
+    let (s, d) = routerRaw(method, path, body: body.map { Data($0.utf8) }, headers: ["Content-Type": "application/json"])
+    return (s, (try? JSONSerialization.jsonObject(with: d) as? [String: Any]) ?? [:])
   }
-}
 
-extension JarvisUITestCase {
-  /// the session page's read-only Log (Sessions/LogViews.swift): ONE stream of supervisor lines and lifecycle
-  /// operations. It opens and is never blank: the router's entries are always there (every session had a boot; the list
-  /// follows the end, so the check takes any router entry, not the first one), plus a supervisor line when
-  /// `supervisorLine` and a Fly step when `flyStep` (the replica's real machines); then back on the session page
-  func checkLogs(_ sid: String, supervisorLine: Bool, _ what: String) {
-    guard scrolledTo(el("log-\(sid)")) else { XCTFail("[\(tag)] Log on the session page (\(what))"); return }
-    el("log-\(sid)").tap()
-    if arrives(el("session-log"), 20, "the session's log (\(what))") {
-      func entry(_ labels: String...) -> XCUIElement {
-        let p = NSPredicate(format: "identifier BEGINSWITH 'ev-'")
-        let all = labels.map { NSPredicate(format: "label CONTAINS %@", $0) }
-        return app.descendants(matching: .any).matching(NSCompoundPredicate(andPredicateWithSubpredicates: [p] + all)).firstMatch
-      }
-      let end = el("log-end"), latest = el("log-latest")
-      // it opens at the tail (app DECISIONS 78): once entries are in, the end marker is on screen without any scrolling
-      let any = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'ev-'")).firstMatch
-      if wait(any, 30, "an entry in the log (\(what))") {
-        sleep(1)
-        XCTAssertTrue(end.exists && end.isHittable, "[\(tag)] the log opens at its tail (\(what))")
-        shot("session-log-tail-\(what)")
-      }
-      // the list is lazy, so an older entry (the boot's Router and Fly steps) has no element once later lines fill the
-      // screen: not there within 10 s → scroll back up to it. Scrolled up, new lines must not pull the list back down.
-      // An entry seen once counts (a new line can push it off between two queries; replica 39369735322)
-      func seen(_ e: XCUIElement, _ t: TimeInterval, _ name: String) {
-        if e.waitForExistence(timeout: 10) { return }
-        if scrolledUpTo(e, max: 40) { return }
-        wait(e, t, "\(name) in the log (\(what))")
-      }
-      seen(entry("Router"), 60, "a router entry")
-      XCTAssertFalse(el("log-empty").exists, "[\(tag)] the log isn't empty (\(what))")
-      if supervisorLine { seen(entry("Supervisor"), 90, "a supervisor line") }
-      // scrolled up (a log longer than the screen): it stays put through a few polls and offers Latest, which goes back
-      // to the tail
-      if end.exists && end.isHittable { app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast) }
-      if !(end.exists && end.isHittable) {
-        sleep(5)
-        XCTAssertFalse(end.exists && end.isHittable, "[\(tag)] scrolled up, new lines leave the reader where they are (\(what))")
-        if wait(latest, 10, "Latest while scrolled up (\(what))") {
-          latest.tap()
-          sleep(2)
-          XCTAssertTrue(end.exists && end.isHittable, "[\(tag)] Latest goes back to the tail (\(what))")
-          XCTAssertTrue(gone(latest, 10), "[\(tag)] at the tail, no Latest (\(what))")
-        }
-      }
-      shot("session-log-\(what)")
+  func sig(_ k: P256.Signing.PrivateKey, _ text: String) -> String {
+    (try? k.signature(for: Data(text.utf8)).derRepresentation.base64EncodedString()) ?? ""
+  }
+
+  /// a /setup call as infra/setup.py signs it: "<METHOD> <path> <unix time> <sha256hex body>"
+  func setupCall(_ k: P256.Signing.PrivateKey, _ method: String, _ path: String, _ body: [String: Any]? = nil) -> (Int, Data) {
+    let raw = body.flatMap { try? JSONSerialization.data(withJSONObject: $0) } ?? Data()
+    let t = String(Int(Date().timeIntervalSince1970))
+    let sum = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
+    var headers = ["X-Setup-Time": t, "X-Setup-Sig": sig(k, "\(method) \(path) \(t) \(sum)")]
+    if body != nil { headers["Content-Type"] = "application/json" }
+    return routerRaw(method, String(path.dropFirst()), body: body != nil ? raw : nil, headers: headers)
+  }
+
+  /// First-launch kernel setup against `ios-ci kernel-bridge` (127.0.0.1:18310) + `NO_CORE=1` router (127.0.0.1:18080):
+  /// registers the app's root key, bootstraps real `secrets` + pending roster, recovers all backups with `kit`, signs
+  /// the roster & root grant, and returns to the main Inbox tab.
+  @discardableResult func recoverKernelAtLaunch(_ kit: String) -> Bool {
+    guard let pem = env["JARVIS4_SETUP_KEY"], let sk = try? P256.Signing.PrivateKey(pemRepresentation: pem) else {
+      XCTFail("[\(tag)] missing TEST_RUNNER_JARVIS4_SETUP_KEY"); return false
     }
+    guard arrives(el("kernel-root-register"), 60, "Kernel setup on first launch") else { return false }
+    el("kernel-root-register").tap()
+    let regDone = NSPredicate(format: "label CONTAINS 'Registered'")
+    expectation(for: regDone, evaluatedWith: el("kernel-root-key-router"))
+    waitForExpectations(timeout: 30)
+
+    // Read the registered root key from the router, bootstrap kernel-bridge (writes root.pub + spawns real secrets),
+    // and file the setup-signed pending roster with the router.
+    let (rs, rdata) = setupCall(sk, "GET", "/setup/kernel/root-key")
+    guard rs == 200, let rjson = try? JSONSerialization.jsonObject(with: rdata) as? [String: Any],
+          let rootKey = rjson["rootKey"] as? String, !rootKey.isEmpty else {
+      XCTFail("[\(tag)] GET /setup/kernel/root-key failed (HTTP \(rs)): \(String(decoding: rdata, as: UTF8.self))")
+      return false
+    }
+    let bootBody = try? JSONSerialization.data(withJSONObject: ["rootKey": rootKey])
+    let (bs, bdata) = rawHTTP("http://127.0.0.1:18310/_bootstrap", method: "POST", body: bootBody, headers: ["Content-Type": "application/json"])
+    guard bs == 200, let bjson = try? JSONSerialization.jsonObject(with: bdata) as? [String: Any],
+          let copy = bjson["copy"] as? String, let payload = bjson["payload"] as? String else {
+      XCTFail("[\(tag)] kernel-bridge /_bootstrap failed (HTTP \(bs)): \(String(decoding: bdata, as: UTF8.self))")
+      return false
+    }
+    let (fs, fdata) = setupCall(sk, "POST", "/setup/kernel/roster", ["copy": copy, "payload": payload, "setupSig": sig(sk, payload)])
+    guard fs == 200 else {
+      XCTFail("[\(tag)] POST /setup/kernel/roster failed (HTTP \(fs)): \(String(decoding: fdata, as: UTF8.self))")
+      return false
+    }
+
+    // Close the first-launch sheet and re-open Settings → Kernel so KernelSetupView reloads with root.pub + pending roster.
+    el("kernel-close").tap()
+    guard arrives(app.tabBars.firstMatch, 15, "the tabs after Close") else { return false }
+    tabRoot("Settings")
+    scrolledTo(el("open-kernel"))
+    guard wait(el("open-kernel"), 15, "Settings → Kernel") else { return false }
+    el("open-kernel").tap()
+    guard arrives(el("kernel-kit"), 30, "Kernel Step 1 recovery kit field") else { return false }
+
+    // Recover secrets from the seeded backups using the test kit (also signs the roster with RootKey)
+    scrolledTo(el("kernel-kit"))
+    focusAndType(el("kernel-kit"), kit)
+    guard scrolledTo(el("kernel-recover")) else { XCTFail("[\(tag)] kernel-recover button"); return false }
+    el("kernel-recover").tap()
+
+    // Wait for Step 2 (Sign the root grant) once recover + roster signing complete
+    let rootSign = el("kernel-root-sign")
+    let until = Date().addingTimeInterval(90)
+    while !rootSign.exists && !el("kernel-error").exists && Date() < until {
+      scrolledTo(rootSign, max: 2)
+      if !rootSign.exists { usleep(500_000) }
+    }
+    if el("kernel-error").exists {
+      XCTFail("[\(tag)] kernel recover failed: \(el("kernel-error").label)")
+      return false
+    }
+    guard wait(rootSign, 15, "Step 2: Sign the root grant") else { return false }
+    rootSign.tap()
+    guard wait(el("kernel-root-confirm"), 15, "Sign the root grant confirmation") else { return false }
+    el("kernel-root-confirm").tap()
+
+    scrolledUpTo(el("kernel-root"))
+    let signed = NSPredicate(format: "label CONTAINS 'Signed'")
+    expectation(for: signed, evaluatedWith: el("kernel-root"))
+    waitForExpectations(timeout: 30)
     back()
+    tabRoot("Inbox")
+    return arrives(app.navigationBars["Inbox"].firstMatch, 15, "Inbox after kernel setup")
   }
 }

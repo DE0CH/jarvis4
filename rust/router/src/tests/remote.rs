@@ -115,81 +115,48 @@ fn raw_get(r: &Arc<Router>, path: &str) -> W {
     w
 }
 
-fn cache_control(w: &W) -> String {
-    w.headers
-        .get("Cache-Control")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-        .to_string()
-}
-
-/// The web page is never served from a browser's cache without asking, and names its build so an open tab can tell
-/// a new one (Deyao, 2026-11-13: a tab from before a fix showed the old page for a day).
+/// The old web UI is retired: browser visits redirect to chat.deyaochen.com (and /ops -> chat.deyaochen.com/ops/),
+/// unknown /api/* paths return 404, and GET /api/ops returns the read-only ops summary.
 #[test]
-fn web_page_build() {
-    let web = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-    let wd = web.path().display().to_string();
-    let write = |p: &str, b: &str| {
-        let f = web.path().join(p);
-        if let Some(d) = f.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        std::fs::write(f, b).unwrap_or_else(|e| panic!("{e}"));
-    };
-    write(
-        "index.html",
-        "<!doctype html><script src=/_expo/a1.js></script>",
-    );
-    write("_expo/a1.js", "1");
-    let wd1 = wd.clone();
-    let t = new_test_router_with(
-        move |c| {
-            c.no_access = true;
-            c.web_dir = wd1;
-        },
-        None,
-        Default::default(),
-    );
+fn retired_web_redirects_and_ops_api() {
+    let t = new_test_router();
     let r = t.r.clone();
-    for page in ["/", "/new"] {
-        let w = raw_get(&r, page);
-        assert!(
-            w.status() == 200 && cache_control(&w) == "no-cache",
-            "{page}: {} cache-control {:?}",
-            w.status(),
-            cache_control(&w)
-        );
-    }
-    let w = raw_get(&r, "/_expo/a1.js");
-    assert!(
-        w.status() == 200 && cache_control(&w) != "no-cache",
-        "a hashed file: {} {:?}",
-        w.status(),
-        cache_control(&w)
-    );
-    let build = |r: &Router| {
-        app_do(r, "GET", "/api/build", "", &[]).1["build"]
-            .as_str()
-            .unwrap_or_default()
+    let loc = |w: &jarvis_nethttp::W| {
+        w.headers
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
             .to_string()
     };
-    let b1 = build(&r);
-    assert!(b1.len() == 12 && b1 == build(&r), "build {b1:?}");
-    write(
-        "index.html",
-        "<!doctype html><script src=/_expo/b2.js></script>",
-    );
-    let r2 = Router::new(
-        r.cfg.clone(),
-        r.st.clone(),
-        r.core.clone(),
-        Default::default(),
-    );
-    let b2 = build(&r2);
+    for page in ["/", "/new", "/sessions", "/settings"] {
+        let w = raw_get(&r, page);
+        assert_eq!(w.status(), 302, "{page}: expected 302");
+        assert_eq!(loc(&w), "https://chat.deyaochen.com/", "{page}: location");
+    }
+    for page in ["/ops", "/ops/", "/ops/foo"] {
+        let w = raw_get(&r, page);
+        assert_eq!(w.status(), 302, "{page}: expected 302");
+        assert_eq!(
+            loc(&w),
+            "https://chat.deyaochen.com/ops/",
+            "{page}: location"
+        );
+    }
+    let w = raw_get(&r, "/api/does-not-exist");
+    assert_eq!(w.status(), 404, "unknown /api path must 404");
+
+    let (code, ops) = app_do(&r, "GET", "/api/ops", "", &[]);
+    assert_eq!(code, 200, "GET /api/ops: {ops}");
+    assert!(ops["checkedAt"].is_string(), "checkedAt: {ops}");
+    assert!(ops["kernel"].is_object(), "kernel: {ops}");
     assert!(
-        b2 != b1 && b2.len() == 12,
-        "another page, the same build: {b2:?}"
+        ops["kernel"]["serving"].is_string(),
+        "kernel.serving: {ops}"
     );
+    assert!(ops["aws"]["instances"].is_array(), "aws.instances: {ops}");
+    assert!(ops["runners"].is_object(), "runners: {ops}");
+    assert!(ops["gemini"].is_object(), "gemini: {ops}");
+    assert!(ops.get("browserbase").is_some(), "browserbase: {ops}");
 }
 
 #[test]
@@ -479,6 +446,30 @@ fn tunnel_proofs() {
         403,
         "a machine without a session got a proof"
     );
+}
+
+#[test]
+fn frozen_remote_busy_is_boolean_with_busy_kind() {
+    let t = new_test_router();
+    let r = t.r.clone();
+    add_harness_session(&r, "sFrz", "aviary", "frozen", "mFrz");
+    r.st.do_(|d| {
+        if let Some(s) = d.sessions.get_mut("sFrz") {
+            s.waiting = "waking sandbox".into();
+        }
+    });
+    let _busy = r.ops.begin("sFrz", "thawing");
+    let (code, out) = app_do(&r, "GET", "/api/remotes?harness=aviary", "", &[]);
+    assert_eq!(code, 200, "{out}");
+    let s = out["sessions"]
+        .as_array()
+        .and_then(|a| a.iter().find(|x| x["id"] == "sFrz"))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(s["state"], "frozen", "{s}");
+    assert_eq!(s["busy"], json!(true), "busy must be JSON boolean: {s}");
+    assert_eq!(s["busyKind"], "thawing", "{s}");
+    assert_eq!(s["waiting"], "waking sandbox", "{s}");
 }
 
 #[test]

@@ -48,6 +48,11 @@ struct KernelApprovalView: View {
             VStack(alignment: .leading) { Text("First prompt").font(.footnote).foregroundStyle(.secondary); Text(p).textSelection(.enabled) }
               .accessibilityElement(children: .combine).accessibilityIdentifier("signed-prompt")
           }
+          if let atts = Self.attachments(s.config), !atts.isEmpty {
+            Text("Images").font(.footnote).foregroundStyle(.secondary)
+              .accessibilityIdentifier("signed-attachments")
+            ForEach(atts, id: \.name) { SignedAttachmentRow(session: a.session, ref: $0) }
+          }
           if let m = s.config["model"]?.string, !m.isEmpty { LabeledContent("Model", value: m) }
           LabeledContent("Harness", value: Harness.name(s.harness))
           LabeledContent {
@@ -147,5 +152,14 @@ struct KernelApprovalView: View {
     failure = nil
     do { busy = "Rejecting…"; try await RouterClient.shared.reject(a.id); finish(false) }
     catch { busy = nil; failure = errText(error) }
+  }
+
+  private static func attachments(_ config: [String: JSON]) -> [Checks.Attachment]? {
+    let arr = config["attachments"]?.array ?? []
+    guard !arr.isEmpty else { return nil }
+    return arr.compactMap { j in
+      guard let name = j["name"].text, let sha = j["sha256"].text, let size = j["size"].int else { return nil }
+      return Checks.Attachment(name: name, sha256: sha, size: size)
+    }
   }
 }

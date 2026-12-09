@@ -787,3 +787,52 @@ fn frozen_tick_waits_for_async_freeze_to_settle_and_reconciles_split_brain() {
     });
     assert!(split_confirmed);
 }
+
+#[test]
+fn frozen_tick_tracks_spot_evacuation_started_to_frozen_to_started() {
+    let _s = serial();
+    let _f = FakeHermit::install("starting");
+    let r = new_test_router();
+    let now = GoTime::now().utc();
+    fabric_session(&r, "sSpot", "x16");
+    r.st.do_(|d| {
+        if let Some(s) = d.sessions.get_mut("sSpot") {
+            // Even if recently thawed, a stale last_report (>15s) triggers evacuation polling
+            s.live = Some(crate::autopilot::Live {
+                last_report: GoTime::from_unix(now.unix() - 30),
+                ..Default::default()
+            });
+            s.time_machine = Some(TimeMachine {
+                since: GoTime::from_unix(now.unix() - 40),
+                back: Some(GoTime::from_unix(now.unix() - 20)),
+                why: "recent thaw".into(),
+                ..Default::default()
+            });
+        }
+    });
+
+    // Hermit reports `starting` (unilateral Spot evacuation / migration) -> router transitions to `frozen`
+    r.frozen_tick();
+    let s =
+        r.st.read(|d| d.sessions.get("sSpot").cloned().unwrap_or_default());
+    assert_eq!(s.state, "frozen", "expected frozen during Spot evacuation");
+    let tm = s.time_machine.as_ref().expect("time_machine");
+    assert!(tm.until.is_none());
+    assert!(tm.waking_since.is_some());
+    assert!(tm.confirmed_frozen);
+    assert_eq!(tm.phase, "starting");
+
+    // Once hermit finishes migrating and reports `ready` -> router transitions back to `started`
+    *FAKE.lock().unwrap_or_else(|e| e.into_inner()) = ("ready".into(), vec![]);
+    r.frozen_tick();
+    let s =
+        r.st.read(|d| d.sessions.get("sSpot").cloned().unwrap_or_default());
+    assert_eq!(
+        s.state, "started",
+        "expected started once migration finishes"
+    );
+    let tm = s.time_machine.as_ref().expect("time_machine");
+    assert!(tm.waking_since.is_none());
+    assert!(tm.phase.is_empty());
+    assert!(tm.back.is_some());
+}

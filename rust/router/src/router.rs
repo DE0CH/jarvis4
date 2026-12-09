@@ -21,8 +21,6 @@ pub struct Config {
     pub kernel_url: String,
     /// snapshots and the other files (a volume); the records are in Postgres (statedb.rs)
     pub data_dir: String,
-    /// the web page (expo export), served at /
-    pub web_dir: String,
     /// the image new sessions get (a tag; resume pins what Fly reported)
     pub session_image: String,
     /// CI's signature over it (images.yml; keys/ci.pub)

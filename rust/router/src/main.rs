@@ -70,6 +70,7 @@ pub mod neverbooted;
 pub mod nextcore;
 pub mod objstore;
 pub mod oneshot;
+pub mod ops;
 pub mod outcomes;
 pub mod peer;
 pub mod peermsg;
@@ -157,7 +158,6 @@ fn main() {
         kernel_url: std::env::var("KERNEL_URL").unwrap_or_default(),
         no_core: std::env::var("NO_CORE").as_deref() == Ok("1"),
         data_dir: env("DATA_DIR", "/data"),
-        web_dir: env("WEB_DIR", "/web"),
         session_image: env("SESSION_IMAGE", "ghcr.io/de0ch/jarvis4-session:latest"),
         session_image_sig: std::env::var("SESSION_IMAGE_SIG").unwrap_or_default(),
         image_sigs: crate::flows::load_image_sigs(&sigs_file),

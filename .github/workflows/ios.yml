@@ -105,11 +105,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: "1.25" }
-      - name: ios-ci (rust/ios-ci, the stand-ins and the replica's stack), built
+      - name: ios-ci and kernel secrets (rust/ios-ci + jarvis-kernel secrets), built
         run: |
-          cd rust && (rustup show active-toolchain || rustup toolchain install) && cargo build --release --locked -p ios-ci
+          cd rust && (rustup show active-toolchain || rustup toolchain install) \
+            && cargo build --release --locked -p ios-ci -p jarvis-kernel --bin secrets
           echo "IOS_CI=$PWD/target/release/ios-ci" >> "$GITHUB_ENV"
-      - name: stand-ins (keys + their server, S3 with seeded backups, the core and router binaries)
+          echo "SECRETS_BIN=$PWD/target/release/secrets" >> "$GITHUB_ENV"
+      - name: stand-ins (keys + their server, S3 with seeded backups, router binary)
         run: |
           W="$RUNNER_TEMP/w"
           NO_CORE=1 "$IOS_CI" standins "$W"
@@ -123,12 +125,6 @@ jobs:
         run: |
           mkdir -p out
           nohup xcrun simctl spawn "$SIM_UDID" log stream --style compact --level debug --predicate 'process == "Jarvis4"' > out/sim.log 2>&1 &
-      - name: A test photo in the simulator's library (the walkthrough attaches it on New session)
-        run: |
-          python3 ios/ci/test-photo.py "$RUNNER_TEMP/ci-photo.png" && xcrun simctl addmedia "$SIM_UDID" "$RUNNER_TEMP/ci-photo.png"
-          # open Photos once so the library is indexed before the test: the first picker of a fresh simulator's life
-          # (the light walkthrough) twice hung the whole simulator ("Failed to get screenshot: Timed out") right after Add
-          xcrun simctl launch "$SIM_UDID" com.apple.mobileslideshow && sleep 25 && xcrun simctl terminate "$SIM_UDID" com.apple.mobileslideshow || true
       - name: Build for testing (the app talks to the router, the key server and the S3 stand-in on the runner)
         working-directory: ios
         run: |
@@ -139,7 +135,7 @@ jobs:
             JARVIS_BASE=http://127.0.0.1:18080/ JARVIS_CI_FLAG=JARVIS_CI JARVIS_CI_KEYS_BASE=http://127.0.0.1:18099/ \
             2>&1 | tee ../xcodebuild.log | grep -E "error:|\*\* " || true
           grep -q "TEST BUILD SUCCEEDED" ../xcodebuild.log
-      - name: UI test, light then dark (fresh core, router, bucket and keychain each time), recorded
+      - name: UI test, light then dark (fresh kernel bridge, router, bucket and keychain each time), recorded
         run: |
           W="$RUNNER_TEMP/w"
           # the kit the walkthrough recovers with: the public TEST master key (the stand-in backups are sealed to it)
@@ -147,22 +143,25 @@ jobs:
           ok=0
           for a in light dark; do
             for try in 1 2; do
-              # a fresh core, router, backup bucket (as seeded), keychain and app for each attempt
-              kill $(cat "$W/core.pid" "$W/router.pid" 2>/dev/null) 2>/dev/null || true; pkill -x core || true; sleep 1
+              # a fresh kernel-bridge (real secrets + fake minter), router, backup bucket (as seeded), keychain and app
+              kill $(cat "$W/bridge.pid" "$W/router.pid" 2>/dev/null) 2>/dev/null || true; pkill -x secrets || true
+              for i in $(seq 30); do lsof -nP -iTCP:18080 -iTCP:18081 -iTCP:18310 -iTCP:18311 -sTCP:LISTEN > /dev/null 2>&1 || break; sleep 1; done
+              lsof -nP -iTCP:18080 -iTCP:18081 -iTCP:18310 -iTCP:18311 -sTCP:LISTEN -t 2>/dev/null | xargs kill -9 2>/dev/null || true; sleep 1
+              rm -f "$W/keys/root.pub"
               "$IOS_CI" s3-fresh "$W"
               rm -rf data-$a && mkdir -p data-$a
-              # the core runs again whenever it ends, as under Kubernetes: the walkthrough's Reset wipes it
-              (nohup "$IOS_CI" core-loop "$W" "$PWD/out/core-$a.log" > /dev/null 2>&1 & echo $! > "$W/core.pid")
-              for i in $(seq 30); do curl -sf http://127.0.0.1:8090/key > /dev/null && break; sleep 1; done
+              (nohup "$IOS_CI" kernel-bridge 127.0.0.1:18310 "$SECRETS_BIN" "$W/keys" > out/bridge-$a.log 2>&1 & echo $! > "$W/bridge.pid")
+              for i in $(seq 30); do lsof -nP -iTCP:18310 -sTCP:LISTEN > /dev/null 2>&1 && break; sleep 1; done
               DBURL="$(bash infra/test-postgres.sh fresh router_$a)"  # the router's records (rust/router/src/statedb.rs)
               (set -a; . "$W/router-backup.env"; set +a
-               DATABASE_URL="$DBURL" ROUTER_THROWAWAY=1 NO_ACCESS=1 ICLOUD_INDEX_URL=http://127.0.0.1:9 WATCH_URL=http://127.0.0.1:9 SETUP_KEY="$(cat "$W/keys/setup.pub")" CORE_URL=http://127.0.0.1:8090 DATA_DIR=$PWD/data-$a WEB_DIR=$PWD/web TASKS_DIR=$PWD/tasks SNAPSHOT_STALL_SECONDS=2 POLICY_FILE="$W/policy.json" \
+               DATABASE_URL="$DBURL" ROUTER_THROWAWAY=1 NO_ACCESS=1 NO_CORE=1 KERNEL_URL='http://127.0.0.1:18310/%s' CORE_URL=http://core.invalid:8090 ICLOUD_INDEX_URL=http://127.0.0.1:9 WATCH_URL=http://127.0.0.1:9 SETUP_KEY="$(cat "$W/keys/setup.pub")" DATA_DIR=$PWD/data-$a TASKS_DIR=$PWD/tasks SNAPSHOT_STALL_SECONDS=2 POLICY_FILE="$W/policy.json" \
                 SESSION_IMAGE=ghcr.io/de0ch/jarvis4-session:ci@sha256:0000000000000000000000000000000000000000000000000000000000000000 ADDR=127.0.0.1:18080 MACHINE_ADDR=127.0.0.1:18081 nohup "$W/router" > out/router-$a.log 2>&1 & echo $! > "$W/router.pid")
-              sleep 2 && curl -sf http://127.0.0.1:18080/api/state > /dev/null && echo "router up ($a)"
+              for i in $(seq 20); do curl -sf http://127.0.0.1:18080/api/state > /dev/null && break; sleep 1; done
+              curl -sf http://127.0.0.1:18080/api/state > /dev/null && echo "router up ($a)"
               xcrun simctl keychain "$SIM_UDID" reset
               xcrun simctl uninstall "$SIM_UDID" dev.de0ch.jarvis4 || true
               xcrun simctl ui "$SIM_UDID" appearance $a
-              sleep 5
+              sleep 3
               xcrun simctl io "$SIM_UDID" recordVideo --codec=h264 --force out/walkthrough-$a.mov > out/record-$a.log 2>&1 &
               rec=$!
               touch "$RUNNER_TEMP/try-start"
@@ -188,16 +187,17 @@ jobs:
       - name: First launch on a kernel box (the router with the kernel and no core, as k8s/cluster/router runs it)
         run: |
           W="$RUNNER_TEMP/w"
-          kill $(cat "$W/core.pid" "$W/router.pid" 2>/dev/null) 2>/dev/null || true; pkill -x core || true
+          kill $(cat "$W/bridge.pid" "$W/router.pid" 2>/dev/null) 2>/dev/null || true; pkill -x secrets || true
           # the walkthrough's router drains before it lets go of its ports
-          for i in $(seq 60); do lsof -nP -iTCP:18080 -iTCP:18081 -sTCP:LISTEN > /dev/null 2>&1 || break; sleep 1; done
-          lsof -nP -iTCP:18080 -iTCP:18081 -sTCP:LISTEN -t 2>/dev/null | xargs kill -9 2>/dev/null || true; sleep 1
+          for i in $(seq 60); do lsof -nP -iTCP:18080 -iTCP:18081 -iTCP:18310 -iTCP:18311 -sTCP:LISTEN > /dev/null 2>&1 || break; sleep 1; done
+          lsof -nP -iTCP:18080 -iTCP:18081 -iTCP:18310 -iTCP:18311 -sTCP:LISTEN -t 2>/dev/null | xargs kill -9 2>/dev/null || true; sleep 1
+          rm -f "$W/keys/root.pub"
           rm -rf data-kernel && mkdir -p data-kernel
           DBURL="$(bash infra/test-postgres.sh fresh router_kernel)"
           # KERNEL_URL names no component (a new box before a setup session has read them); NO_CORE=1 as production
           (DATABASE_URL="$DBURL" ROUTER_THROWAWAY=1 NO_ACCESS=1 NO_CORE=1 KERNEL_URL='http://127.0.0.1:9/%s' CORE_URL=http://core.invalid:8090 \
             ICLOUD_INDEX_URL=http://127.0.0.1:9 WATCH_URL=http://127.0.0.1:9 SETUP_KEY="$(cat "$W/keys/setup.pub")" \
-            DATA_DIR=$PWD/data-kernel WEB_DIR=$PWD/web TASKS_DIR=$PWD/tasks POLICY_FILE="$W/policy.json" \
+            DATA_DIR=$PWD/data-kernel TASKS_DIR=$PWD/tasks POLICY_FILE="$W/policy.json" \
             SESSION_IMAGE=ghcr.io/de0ch/jarvis4-session:ci@sha256:0000000000000000000000000000000000000000000000000000000000000000 ADDR=127.0.0.1:18080 MACHINE_ADDR=127.0.0.1:18081 \
             nohup "$W/router" > out/router-kernel.log 2>&1 & echo $! > "$W/router.pid")
           for i in $(seq 20); do curl -sf http://127.0.0.1:18080/api/kernel > /dev/null && break; sleep 1; done
@@ -211,7 +211,7 @@ jobs:
             -destination "id=$SIM_UDID" -derivedDataPath ../dd \
             -resultBundlePath ../result-kernel.xcresult 2>&1 | tee ../test-kernel.log | grep -E "error:|Test Case|\*\* " || true)
           grep -q "TEST EXECUTE SUCCEEDED\|\*\* TEST SUCCEEDED" test-kernel.log
-      - name: The kernel's health on Sessions (the router with no core, ios-ci fakekernel as the nine components)
+      - name: The kernel's health on Inbox (the router with no core, ios-ci fakekernel as the nine components)
         run: |
           W="$RUNNER_TEMP/w"
           kill $(cat "$W/router.pid" 2>/dev/null) 2>/dev/null || true
@@ -221,7 +221,7 @@ jobs:
           DBURL="$(bash infra/test-postgres.sh fresh router_health)"
           (DATABASE_URL="$DBURL" ROUTER_THROWAWAY=1 NO_ACCESS=1 NO_CORE=1 KERNEL_URL='http://127.0.0.1:18310/%s' CORE_URL=http://core.invalid:8090 \
             ICLOUD_INDEX_URL=http://127.0.0.1:9 WATCH_URL=http://127.0.0.1:9 SETUP_KEY="$(cat "$W/keys/setup.pub")" \
-            DATA_DIR=$PWD/data-health WEB_DIR=$PWD/web TASKS_DIR=$PWD/tasks POLICY_FILE="$W/policy.json" \
+            DATA_DIR=$PWD/data-health TASKS_DIR=$PWD/tasks POLICY_FILE="$W/policy.json" \
             SESSION_IMAGE=ghcr.io/de0ch/jarvis4-session:ci@sha256:0000000000000000000000000000000000000000000000000000000000000000 ADDR=127.0.0.1:18080 MACHINE_ADDR=127.0.0.1:18081 \
             nohup "$W/router" > out/router-health.log 2>&1 & echo $! > "$W/router.pid")
           for i in $(seq 20); do curl -sf http://127.0.0.1:18080/api/kernel > /dev/null && break; sleep 1; done

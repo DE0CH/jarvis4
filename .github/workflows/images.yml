@@ -1,12 +1,12 @@
 name: images
 # Jarvis 4's kernel, router and session images to GHCR (ghcr.io/de0ch/jarvis4-*), tagged sha-<12> and latest, and the
-# pin job's commit that moves k8s/cluster/ onto them by digest (Flux rolls them out on the one cluster). The router
-# image carries the app's web export. The session image's base (session-image/base/: the tools and harnesses)
+# pin job's commit that moves k8s/cluster/ onto them by digest (Flux rolls them out on the one cluster). The session
+# image's base (session-image/base/: the tools and harnesses)
 # is built only when that directory changed since the base it pins (or on a dispatch with base=true), pushed as
 # jarvis4-session:base-sha-<12>, and pinned in session-image/Dockerfile's BASE by the pin job.
 on:
   push:  # every branch: the gate merges an agent's branch only when this is green (rust/gate); main alone pins
-    paths: [rust/**, session-image/**, policy/**, tasks/**, app/**, e2e/**, k8s/cluster/kernel/desired.yaml, infra/setup.py, infra/setup_trust_test.py, infra/setup_write_test.py, infra/setup_roster_test.py, infra/kernel-pin.py, infra/kernel_pin_test.py, infra/image-unpacked-size.py, .github/workflows/images.yml]
+    paths: [rust/**, session-image/**, policy/**, tasks/**, e2e/**, k8s/cluster/kernel/desired.yaml, infra/setup.py, infra/setup_trust_test.py, infra/setup_write_test.py, infra/setup_roster_test.py, infra/kernel-pin.py, infra/kernel_pin_test.py, infra/image-unpacked-size.py, .github/workflows/images.yml]
   workflow_dispatch:
     inputs:
       base:
@@ -204,15 +204,6 @@ jobs:
           - { name: session, context: ., file: session-image/Dockerfile }
     steps:
       - uses: actions/checkout@v4
-      - name: web export (router image only)
-        if: matrix.name == 'router'
-        run: |
-          mkdir -p web
-          if [ -f app/package.json ]; then
-            cd app && npm ci --no-audit --no-fund && npx expo export --platform web --output-dir ../web
-          else
-            echo '<!doctype html><title>Jarvis 4</title><p>Jarvis 4: the web page is not built yet.' > web/index.html
-          fi
       - if: matrix.name == 'session'
         name: free disk space (the base image is large)
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /

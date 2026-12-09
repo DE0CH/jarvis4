@@ -105,7 +105,7 @@ def service_token(name, vals, idkey, secretkey):
     return tok
 
 
-DEVICE_PATHS = ["/api/remotes", "/api/sessions/*/start", "/api/machine-signatures/verify", "/api/sessions/*/chat-schedule"]
+DEVICE_PATHS = ["/api/remotes", "/api/sessions/*/start", "/api/machine-signatures/verify", "/api/sessions/*/chat-schedule", "/api/ops"]
 
 
 def devices():

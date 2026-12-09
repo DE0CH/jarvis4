@@ -1,4 +1,4 @@
-// Everything the app shows that comes from the router, and the few primitives every action uses. Nothing here is
+// Everything Jarvis Key shows that comes from the router, and the few primitives every action uses. Nothing here is
 // optimistic: a row changes only when the router reports the new state; an action in flight shows as a pending label
 // on its row or button (`pending`), and a second tap meanwhile is refused (`exclusive`).
 import Observation
@@ -10,13 +10,13 @@ struct Loaded<T: Equatable>: Equatable {
   var error: String?
 }
 
-enum AppTab: Hashable { case sessions, inbox, tasks, settings, search }
+enum AppTab: Hashable { case inbox, settings }
 
-/// a short note at the bottom of the screen ("Session id copied"); errors from user actions are alerts
+/// a short note at the bottom of the screen ("Copied"); errors from user actions are alerts
 struct Notice: Identifiable, Equatable { let id = UUID(); let text: String }
 
-/// a question before an action (Destroy? Resume with a prompt?), answered on an alert; `input` adds a text field,
-/// `match` makes the action wait until exactly that text is typed (Delete permanently)
+/// a question before an action, answered on an alert; `input` adds a text field, `match` makes the action wait until
+/// exactly that text is typed
 struct Ask: Identifiable {
   let id = UUID()
   let title: String
@@ -39,46 +39,25 @@ final class AppModel {
   var messages: [PendingMessage] = []
   var messageRules: [MessageRule] = []
   var coreUp = false
-  /// the box runs no core (the kernel only): no Reset or recover
-  var noCore = false
+  /// the box runs no core (the kernel only)
+  var noCore = true
   /// the kernel's health on a box that runs no core (rust/router/src/kernelhealth.rs); nil on a box with a core
   var kernelHealth: KernelHealth?
-  /// what the Sessions page warns about for the core or the kernel (nil: nothing)
+  /// what Inbox warns about for the kernel (nil: nothing)
   var trustWarning: String? { KernelHealth.warning(loaded: loaded, coreUp: coreUp, kernel: kernelHealth) }
-  /// the next core (blue/green, rust/router/src/nextcore.rs): {up, serving: empty | standby | serving | handed-off, signingKey};
-  /// .null while the router runs none
-  var coreNext: JSON = .null
-  var budget: JSON = .null
   var repos: [RepoEntry] = []
   var loaded = false
   var loadError: String?
 
   // ---- lists loaded on demand ----
-  var sizes: [Choice] = []
-  /// the regions a session may run in (GET api/regions, rust/router/src/regions.rs) and the router's default
-  var regions: [Choice] = []
-  var defaultRegion = ""
-  /// where a session's machines run (GET api/regions `runners`, rust/router/src/awsrunner.rs): fabric | aws, and the router's default
-  var runners: [Choice] = []
-  var defaultRunner = ""
-  var models: [Choice] = []
-  /// each harness's default model (GET api/models `defaults`): New session shows it until a model is picked
-  var modelDefaults: [String: String] = [:]
   /// the stores each harness brings (GET api/policy): the router adds them, the pickers don't offer them
   var policy: [String: [String]] = [:]
-  var records = Loaded<Rec>()
-  /// the core's signed store list (verified against the pinned core key)
+  /// the signed store list (verified against the pinned secrets / core key)
   var stores = Loaded<StoreView>()
   var openUnlocks: [UnlockRow] = []
-  var machines = Loaded<Machine>()
-  /// the whole answer of api/machines: AWS EC2 instances and Hetzner runners (rust/router/src/machines.rs)
-  var machinesDoc: JSON = .null
-  var tasks = TasksOverview()
-  var tasksLoaded = false
-  var tasksError: String?
 
   // ---- the app around them ----
-  var tab: AppTab = .sessions
+  var tab: AppTab = .inbox
   var pending: [String: String] = [:]
   var notice: Notice?
   /// an action failed: one alert
@@ -88,13 +67,8 @@ final class AppModel {
   var secure: SecureRequest?
   @ObservationIgnored private var secureDone: ((Bool) -> Void)?
   @ObservationIgnored private var secureFinished = false
-  /// Reset or recover (at first launch, after a core change, or from Settings)
-  var showSetup = false
-  /// Settings → Kernel as the first-launch page: a box whose router runs a kernel and no core (Jarvis 4), on an iPhone
-  /// whose kernel secrets isn't set up yet
+  /// Settings → Kernel as the first-launch page: on an iPhone whose kernel secrets isn't set up yet
   var showKernelSetup = false
-  /// Reset or recover for the next core (Recover alongside)
-  var showNextSetup = false
   var signedOut = false
   var harnessHidden: Set<String> { Set(policy.values.flatMap { $0 }) }
   /// the Inbox's entries: each batch counts once, and all of a session's pending messages count once
@@ -122,22 +96,13 @@ final class AppModel {
   @ObservationIgnored private var pollTask: Task<Void, Never>?
   @ObservationIgnored private var fastUntil = Date.distantPast
   @ObservationIgnored private var lastPoll = Date.distantPast
-  @ObservationIgnored private var witnessedAt = Date.distantPast
-  @ObservationIgnored private var machinesAt = Date.distantPast
-  @ObservationIgnored private var tasksAt = Date.distantPast
   @ObservationIgnored private var running: Set<String> = []
   @ObservationIgnored private var stateRun: Coalescer?
   @ObservationIgnored private var storesRun: Coalescer?
-  @ObservationIgnored private var recordsRun: Coalescer?
-  @ObservationIgnored private var machinesRun: Coalescer?
-  @ObservationIgnored private var tasksRun: Coalescer?
 
   init() {
     stateRun = Coalescer { [weak self] in await self?.fetchState() }
     storesRun = Coalescer { [weak self] in await self?.fetchStores() }
-    recordsRun = Coalescer { [weak self] in await self?.fetchRecords() }
-    machinesRun = Coalescer { [weak self] in await self?.fetchMachines() }
-    tasksRun = Coalescer { [weak self] in await self?.fetchTasks() }
   }
 
   // ---- launch ----
@@ -145,41 +110,11 @@ final class AppModel {
     RouterClient.shared.onSignedOut = { [weak self] out in self?.signedOut = out }
     // the master private key an earlier build held in the Keychain: no core trusts it any more
     Keychain.set("held-master", nil); Keychain.set("held-master-public", nil)
-    // a box with a kernel and no core (Jarvis 4): the first launch is the kernel's setup, never the old core's page
-    if CoreTrust.pinned == nil, let k = try? await RouterClient.shared.kernelStatus(), k.configured, !k.core {
-      if KernelTrust.pinned == nil { showKernelSetup = true }
-    } else if CoreTrust.pinned == nil {
-      showSetup = true
-    } else if let x = try? await RouterClient.shared.identity() {
-      adoptNext(x)
-      if x.signingKey != CoreTrust.pinned?.signingKey {
-        // a restarted core is empty (its boot keys): until it is set up again nothing can be signed
-        showSetup = true
-      } else {
-        witness(x)
-      }
+    if KernelTrust.pinned == nil, CoreTrust.pinned == nil,
+       let k = try? await RouterClient.shared.kernelStatus(), k.configured {
+      showKernelSetup = true
     }
     start()
-  }
-
-  /// the pinned core's own signed word on its newest record of the sessions, remembered (LineWitness): a Recover never
-  /// takes an older one from the router
-  private func witness(_ x: CoreSetup.Identity) {
-    guard x.signingKey == CoreTrust.pinned?.signingKey,
-          let st = try? CoreCrypto.decode(x.state, by: x.signingKey, as: CoreSetup.State.self, what: "the core's state"), st.kind == "core-state" else { return }
-    LineWitness.saw(x.signingKey, st.lineSeq)
-  }
-
-  /// the next core this iPhone Recovered alongside now serves (the router flipped): pin its keys — they come from the kit
-  /// (CoreTrust.pendingNext) — once the core answering is that one, set up with that master key and serving
-  private func adoptNext(_ x: CoreSetup.Identity) {
-    guard let p = CoreTrust.pendingNext, x.signingKey == p.keys.signingKey, x.agreementKey == p.keys.agreementKey,
-          let st = try? CoreCrypto.decode(x.state, by: x.signingKey, as: CoreSetup.State.self, what: "the core's state"),
-          st.kind == "core-state", MasterKey.same(st.master, p.master), (st.serving ?? "serving") == "serving" else { return }
-    if CoreTrust.pinned != p.keys { LinePins.clear() }
-    CoreTrust.pin(p.keys, master: p.master)
-    CoreTrust.setPendingNext(nil, master: nil)
-    showSetup = false
   }
 
   private func start() {
@@ -188,48 +123,29 @@ final class AppModel {
     pollTask = Task { [weak self] in
       while !Task.isCancelled {
         guard let self else { return }
-        if Date.now.timeIntervalSince(self.witnessedAt) >= 60 {
-          self.witnessedAt = .now
-          if let x = try? await RouterClient.shared.identity() { self.adoptNext(x); self.witness(x) }
-        }
         if Date.now < self.fastUntil || Date.now.timeIntervalSince(self.lastPoll) >= 15 {
           self.lastPoll = .now
           await self.refresh()
-        }
-        if self.tab == .tasks, Date.now.timeIntervalSince(self.tasksAt) >= 15 || self.tasks.instances.contains(where: { $0.activeRun != nil || $0.lastRun?.active == true }) {
-          await self.loadTasks()
         }
         try? await Task.sleep(for: .seconds(2))
       }
     }
   }
 
-  /// the router's lists that change rarely (sizes, regions, models, the harnesses' stores) and the core's stores
+  /// the router's harness policy and the kernel secrets' store list
   func loadLists() async {
-    let r = RouterClient.shared
-    if let j = try? await r.get("api/sizes") { sizes = j["sizes"].array.map(Choice.init) }
-    if let j = try? await r.get("api/regions") { regions = j["regions"].array.map(Choice.init); defaultRegion = j["default"].string ?? ""; runners = j["runners"].array.map(Choice.init); defaultRunner = j["defaultRunner"].string ?? "" }
-    await loadOffers()
+    if let j = try? await RouterClient.shared.get("api/policy") {
+      policy = (j["harnesses"].object ?? [:]).mapValues { $0["stores"].strings }
+    }
     await loadStores()
   }
 
-  /// what New session offers, which a new router may change: the models, their defaults and the harnesses' stores
-  func loadOffers() async {
-    let r = RouterClient.shared
-    if let j = try? await r.get("api/models") {
-      models = j["models"].array.map(Choice.init)
-      modelDefaults = (j["defaults"].object ?? [:]).compactMapValues(\.string)
-    }
-    if let j = try? await r.get("api/policy") { policy = (j["harnesses"].object ?? [:]).mapValues { $0["stores"].strings } }
-  }
-
-  /// back in the foreground: refresh at once (also where an expired login gets noticed), with what a new router may
-  /// offer differently (the web page's same rule)
-  func foreground() { Task { await refresh(); await loadOffers() } }
+  /// back in the foreground: refresh at once (also where an expired login gets noticed)
+  func foreground() { Task { await refresh() } }
 
   // ---- api/state, coalesced: a call while one runs gets ONE follow-up that starts after it ----
   func refresh() async { await stateRun?.run() }
-  /// follow the sessions closely for a while (2 s polls)
+  /// follow approvals closely for a while (2 s polls)
   func settle(_ seconds: Double = 90) { fastUntil = max(fastUntil, .now.addingTimeInterval(seconds)) }
 
   private func fetchState() async {
@@ -245,13 +161,11 @@ final class AppModel {
       noCore = j["core"]["none"].bool == true
       let k = j["kernel"]
       kernelHealth = k.object == nil ? nil : KernelHealth(checked: k["checked"].bool == true, healthy: k["healthy"].bool == true, problems: k["problems"].strings)
-      coreNext = j["core"]["next"]
-      budget = j["budget"]
       repos = j["repos"].array.map(RepoEntry.init)
       loaded = true
       loadError = nil
       signedOut = false
-      if sessions.contains(where: { ["starting", "approval", "initialising", "pausing", "resuming", "destroying"].contains($0.state) }) { settle(4) }
+      if !inbox.isEmpty || !inboxBatches.isEmpty { settle(4) }
     } catch is SignedOut {
       signedOut = true
     } catch {
@@ -272,36 +186,15 @@ final class AppModel {
   }
   func session(_ id: String) -> Session? { sessions.first { $0.id == id } }
 
-  // ---- the on-demand lists ----
+  // ---- the on-demand store list ----
   func loadStores() async { await storesRun?.run() }
   private func fetchStores() async {
-    guard CoreTrust.pinned != nil || KernelTrust.pinned != nil else { stores.error = "Jarvis 4 isn't set up on this iPhone yet."; return }
+    guard CoreTrust.pinned != nil || KernelTrust.pinned != nil else { stores.error = "Jarvis Key isn't set up on this iPhone yet."; return }
     do {
       let d = try await RouterClient.shared.storesDoc()
       stores = Loaded(items: d.stores.filter { !$0.isCore }, loaded: true, error: nil)
       openUnlocks = (try? await RouterClient.shared.unlocked()) ?? openUnlocks
     } catch { stores.error = errText(error) }
-  }
-  func loadRecords() async { await recordsRun?.run() }
-  private func fetchRecords() async {
-    do { records = Loaded(items: try await RouterClient.shared.get("api/records")["records"].array.map(Rec.init), loaded: true, error: nil) }
-    catch { records.error = errText(error) }
-  }
-  func loadMachines() async { await machinesRun?.run() }
-  private func fetchMachines() async {
-    machinesAt = .now
-    do {
-      let j = try await RouterClient.shared.get("api/machines")
-      machinesDoc = j
-      machines = Loaded(items: j["machines"].array.map(Machine.init), loaded: true, error: nil)
-    }
-    catch { machines.error = errText(error) }
-  }
-  func loadTasks() async { await tasksRun?.run() }
-  private func fetchTasks() async {
-    tasksAt = .now
-    do { tasks = TasksOverview(j: try await RouterClient.shared.get("api/tasks")); tasksLoaded = true; tasksError = nil }
-    catch { tasksError = errText(error) }
   }
 
   // ---- actions ----

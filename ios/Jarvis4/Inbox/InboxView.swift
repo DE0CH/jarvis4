@@ -10,9 +10,24 @@ import SwiftUI
 struct InboxView: View {
   @Environment(AppModel.self) private var model
 
+  private var hasBanner: Bool { model.loadError != nil || model.trustWarning != nil }
+
   var body: some View {
     NavigationStack {
       List {
+        if hasBanner {
+          Section {
+            if let e = model.loadError {
+              ErrorRow(text: "Can't reach the router: \(e)", id: "banner-router")
+            }
+            if let trust = model.trustWarning {
+              Label(trust, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.orange)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(model.kernelHealth == nil ? "banner-core" : "banner-kernel")
+            }
+          }
+        }
         if !model.inboxBatches.isEmpty {
           Section {
             ForEach(model.inboxBatches) { b in BatchRow(b: b) }
@@ -40,14 +55,28 @@ struct InboxView: View {
             Text("Nothing happens until you allow it with Face ID.")
           }
         }
+        if model.inboxCount == 0 && hasBanner {
+          Section {
+            ContentUnavailableView("Nothing waiting for you", systemImage: "tray", description: Text("Requests from Jarvis Chat and sessions show up here."))
+              .accessibilityIdentifier("inbox-empty")
+          }
+        }
       }
       .overlay {
-        if model.inboxCount == 0 {
-          ContentUnavailableView("Nothing waiting for you", systemImage: "tray", description: Text("Requests from sessions and the web page show up here."))
+        if model.inboxCount == 0 && !hasBanner {
+          ContentUnavailableView("Nothing waiting for you", systemImage: "tray", description: Text("Requests from Jarvis Chat and sessions show up here."))
             .accessibilityIdentifier("inbox-empty")
         }
       }
       .navigationTitle("Inbox")
+      .toolbar {
+        ToolbarItem(placement: .primaryAction) {
+          Link(destination: URL(string: "https://chat.deyaochen.com/")!) {
+            Label("Jarvis Chat", systemImage: "bubble.left.and.bubble.right")
+          }
+          .accessibilityIdentifier("open-jarvis-chat")
+        }
+      }
       .refreshable { await model.refresh() }
     }
   }

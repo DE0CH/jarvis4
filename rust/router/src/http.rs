@@ -817,16 +817,12 @@ impl Registrar {
         crate::backups::register_backups(self);
         crate::kernelline::register_kernel(self);
         crate::fabricops::register_fabric_ops(self); // the fabric hermit's operator page, read only
+        crate::ops::register_ops(self); // read-only ops summary for chat.deyaochen.com/ops/
         crate::roster::register_roster(self);
         crate::linestate::register_line_state(self);
         self.app("GET /api/policy", |r, w, _| write_json(w, 200, &r.policy));
-        // the web page's build (its index.html, which names its hashed files): an open tab asks now and then, and
-        // loads itself again when the answer is no longer the one it was loaded from (app/src/lib/build.ts)
-        let web_build = std::fs::read(std::path::Path::new(&r.cfg.web_dir).join("index.html"))
-            .map(|b| hex::encode(Sha256::digest(&b))[..12].to_string())
-            .unwrap_or_default();
-        self.app("GET /api/build", move |_, w, _| {
-            write_json(w, 200, &json!({"build": web_build}))
+        self.app("GET /api/build", |_, w, _| {
+            write_json(w, 200, &json!({"build": ""}))
         });
 
         // ---- sign-in -----------------------------------------------------------------------------------
@@ -1427,10 +1423,18 @@ impl Registrar {
             }
         });
 
-        // ---- the web page ------------------------------------------------------------------------------------
-        let web_dir = r.cfg.web_dir.clone();
+        // ---- retired web UI: redirect browser visits to Jarvis Chat (chat.deyaochen.com) --------------------
         let h = r.require_deyao(Arc::new(move |w, req| {
-            crate::util::serve_web(w, req, &web_dir)
+            if req.path.starts_with("/api/") {
+                jarvis_nethttp::not_found(w);
+                return;
+            }
+            let dest = if req.path == "/ops" || req.path.starts_with("/ops/") {
+                "https://chat.deyaochen.com/ops/"
+            } else {
+                "https://chat.deyaochen.com/"
+            };
+            crate::util::redirect(w, req, dest, 302);
         }));
         self.public.handle("GET /", h);
     }

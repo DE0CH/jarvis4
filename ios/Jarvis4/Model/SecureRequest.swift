@@ -16,7 +16,6 @@ struct GrantAsk: Equatable, Hashable {
 }
 
 enum SecureRequest: Identifiable, Equatable, Hashable {
-  case newSession
   case approval(id: String, inbox: String? = nil)
   case grant(GrantAsk, inbox: String? = nil)
   case unlock(session: String, label: String, inbox: String? = nil)
@@ -35,7 +34,6 @@ enum SecureRequest: Identifiable, Equatable, Hashable {
 
   var id: String {
     switch self {
-    case .newSession: "new-session"
     case .approval(let a, _): "approval-\(a)"
     case .grant(let g, _): "grant-\(g.session)-\(g.holder)-\(g.kind)"
     case .unlock(let s, _, _): "unlock-\(s)"
@@ -48,7 +46,7 @@ enum SecureRequest: Identifiable, Equatable, Hashable {
   }
   var inboxId: String? {
     switch self {
-    case .newSession, .batch, .messages: nil
+    case .batch, .messages: nil
     case .approval(_, let i), .grant(_, let i), .unlock(_, _, let i), .repoKey(_, _, _, let i, _), .restore(_, _, let i): i
     case .apiCall(let c): c
     }
@@ -56,7 +54,7 @@ enum SecureRequest: Identifiable, Equatable, Hashable {
   /// what this page acts on, in the Inbox's option names: compared with the request's own (SignedAction.mismatch)
   var options: [String: Any] {
     switch self {
-    case .newSession, .batch, .apiCall, .messages: return [:]
+    case .batch, .apiCall, .messages: return [:]
     case .approval(let a, _): return ["approvalId": a]
     case .grant(let g, _):
       var o: [String: Any] = ["sessionId": g.session, "holder": g.holder, "grantKind": g.kind]
