@@ -51,7 +51,7 @@ struct RepoKeyView: View {
     .navigationTitle(title)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy != nil).accessibilityIdentifier("secure-back") }
+      ToolbarItem(placement: .cancellationAction) { Button(inbox == nil ? "Cancel" : "Deny") { deny() }.disabled(busy != nil).accessibilityIdentifier("secure-back") }
       ToolbarItem(placement: .confirmationAction) {
         Button(busy ?? (action == "add" ? "Add" : "Remove"), role: action == "add" ? nil : .destructive) { Task { await go() } }
           .disabled(b == nil || busy != nil).accessibilityIdentifier("secure-repo-go")
@@ -63,6 +63,17 @@ struct RepoKeyView: View {
       let want = sensitiveAsked || Checks.alwaysSensitive(repo)
       sensitive = want
       await begin(sensitive: want)
+    }
+  }
+
+  /// Deny: opened from the Inbox, the request is dropped and the page closes; opened from the app, it just closes
+  private func deny() {
+    guard let inbox else { dismiss(); return }
+    Task {
+      failure = nil
+      busy = "Denying…"
+      do { try await RouterClient.shared.inboxDeny(inbox); model.secureCompleted(false) }
+      catch { busy = nil; failure = errText(error) }
     }
   }
 
