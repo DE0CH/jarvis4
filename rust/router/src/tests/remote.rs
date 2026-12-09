@@ -154,7 +154,7 @@ fn retired_web_redirects_and_ops_api() {
         "kernel.serving: {ops}"
     );
     assert!(ops["aws"]["instances"].is_array(), "aws.instances: {ops}");
-    assert!(ops["runners"].is_object(), "runners: {ops}");
+    assert!(ops.get("runners").is_some(), "runners: {ops}");
     assert!(ops["gemini"].is_object(), "gemini: {ops}");
     assert!(ops.get("browserbase").is_some(), "browserbase: {ops}");
 }

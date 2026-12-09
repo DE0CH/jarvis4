@@ -108,7 +108,7 @@ jobs:
       - name: ios-ci and kernel secrets (rust/ios-ci + jarvis-kernel secrets), built
         run: |
           cd rust && (rustup show active-toolchain || rustup toolchain install) \
-            && cargo build --release --locked -p ios-ci -p jarvis-kernel --bin secrets
+            && cargo build --release --locked -p ios-ci -p jarvis-kernel --bin ios-ci --bin secrets
           echo "IOS_CI=$PWD/target/release/ios-ci" >> "$GITHUB_ENV"
           echo "SECRETS_BIN=$PWD/target/release/secrets" >> "$GITHUB_ENV"
       - name: stand-ins (keys + their server, S3 with seeded backups, router binary)
