@@ -92,7 +92,12 @@ final class Jarvis4UITests: JarvisUITestCase {
           shot("inbox-repo-review")
           el("secure-back").tap()
         } else {
-          if scrolledTo(el("request-deny")) { el("request-deny").tap() }
+          _ = wait(el("request-caller"), 15, "request details (\(way))")
+          if scrolledTo(el("request-deny")) {
+            var n = 0
+            while !el("request-deny").isHittable && n < 4 { app.swipeUp(); n += 1 }
+            el("request-deny").tap()
+          }
         }
         XCTAssertTrue(gone(el("secure-repo-go"), 30), "[\(tag)] Deny (\(way)) closes the page")
       }
