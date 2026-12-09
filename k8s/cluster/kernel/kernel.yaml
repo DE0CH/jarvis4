@@ -39,9 +39,9 @@ spec:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: notary-blue, namespace: jarvis4-kernel }
+metadata: { name: notary-blue, namespace: jarvis4-kernel, annotations: { jarvis2/kernel-release: pending } }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: notary, color: blue } }
   template:
@@ -79,9 +79,9 @@ spec:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: notarizer-blue, namespace: jarvis4-kernel }
+metadata: { name: notarizer-blue, namespace: jarvis4-kernel, annotations: { jarvis2/kernel-release: pending } }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: notarizer, color: blue } }
   template:
@@ -111,9 +111,9 @@ spec:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: mover-blue, namespace: jarvis4-kernel }
+metadata: { name: mover-blue, namespace: jarvis4-kernel, annotations: { jarvis2/kernel-release: pending } }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: mover, color: blue } }
   template:
@@ -143,9 +143,9 @@ spec:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: merger-blue, namespace: jarvis4-kernel }
+metadata: { name: merger-blue, namespace: jarvis4-kernel, annotations: { jarvis2/kernel-release: pending } }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: merger, color: blue } }
   template:
@@ -183,9 +183,9 @@ spec:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: spawner-blue, namespace: jarvis4-kernel }
+metadata: { name: spawner-blue, namespace: jarvis4-kernel, annotations: { jarvis2/kernel-release: pending } }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: spawner, color: blue } }
   template:
@@ -195,7 +195,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: spawner
-          image: ghcr.io/de0ch/jarvis4-kernel:sha-90badf03fab1@sha256:ea8f58d5b30c976d5f5cf4916668bd0df91b772472d50e2e61a9395fdcf24bff
+          image: ghcr.io/de0ch/jarvis4-kernel:sha-2c1292ecfb24@sha256:46d30233592ce9a0a08b2689805b542c1e6b9c1cb8c8cee64e088c54e67dca7d
           command: ["/kernel/spawner"]
           ports: [{ containerPort: 8080 }]
           env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }, { name: KERNEL_DATA, value: /data }, { name: KERNEL_AWS_MACHINE_URL, value: "http://10.99.0.1:8081,http://10.99.0.2:8081" }, { name: KERNEL_FABRIC_HERMIT_URL, value: "http://hermit.jarvis4-fabric.svc.cluster.local" }, { name: KERNEL_FABRIC_MACHINE_URL, value: "http://10.204.1.1:3128" }, { name: KERNEL_FABRIC_EXTRA_REPOS, value: "ghcr.io/de0ch/claude-env-fabric" }]
@@ -215,9 +215,9 @@ spec:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: identity-blue, namespace: jarvis4-kernel }
+metadata: { name: identity-blue, namespace: jarvis4-kernel, annotations: { jarvis2/kernel-release: pending } }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: identity, color: blue } }
   template:
@@ -247,9 +247,9 @@ spec:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: gullible-blue, namespace: jarvis4-kernel }
+metadata: { name: gullible-blue, namespace: jarvis4-kernel, annotations: { jarvis2/kernel-release: pending } }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: gullible, color: blue } }
   template:
@@ -279,9 +279,9 @@ spec:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: minter-blue, namespace: jarvis4-kernel }
+metadata: { name: minter-blue, namespace: jarvis4-kernel, annotations: { jarvis2/kernel-release: pending } }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: minter, color: blue } }
   template:
@@ -311,9 +311,9 @@ spec:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: secrets-blue, namespace: jarvis4-kernel }
+metadata: { name: secrets-blue, namespace: jarvis4-kernel, annotations: { jarvis2/kernel-release: pending } }
 spec:
-  replicas: 0
+  replicas: 1
   strategy: { type: Recreate }
   selector: { matchLabels: { app: kernel, role: secrets, color: blue } }
   template:
@@ -323,7 +323,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: secrets
-          image: ghcr.io/de0ch/jarvis4-kernel:sha-85af92a7805d@sha256:2f912694f4189e938128faae942c72e22ccf4cc6ff1b9e47da06004722dd75eb
+          image: ghcr.io/de0ch/jarvis4-kernel:sha-c7a35fc2e472@sha256:000adaf5f3b21f38bba1a56ac8acf493b4bf6f460fc5c9f6fbe32162755498b7
           command: ["/kernel/secrets"]
           ports: [{ containerPort: 8080 }]
           env: [{ name: KERNEL_ROOT, valueFrom: { configMapKeyRef: { name: kernel-root, key: root.pub } } }, { name: KERNEL_MINTER_URL, value: "http://minter-blue:8080" }]
