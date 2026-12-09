@@ -87,8 +87,8 @@ spec:
             # the budget counts the fabric's image bucket (rust/router/src/awsbudget.rs; S3 Standard in its region)
             - { name: AWS_BUDGET_BUCKETS, value: "eu-central-1/jarvis4-fabric-images-795109470764" }
             - { name: FABRIC_MACHINE_ADDR, value: ":3128" }
-            - { name: FABRIC_SESSION_IMAGE, value: "ghcr.io/de0ch/claude-env-fabric:sha-60f65b5e33be@sha256:a1087e7e06b9725da9e800c03098930bb3ed7f5bcf2eb8568d08a3ab5e2c00aa" }
-            - { name: FABRIC_SESSION_IMAGE_SIG, value: "MEUCIHfP3+lfyqT039ogY59a3voe89D7yLshGaUnluVy4fmKAiEAn5iX1tPva5sDIajGlb8GjpS8NvYWCjFNq+qh6DG/mTg=" }
+            - { name: FABRIC_SESSION_IMAGE, value: "ghcr.io/de0ch/claude-env-fabric:sha-7b62f37060cd@sha256:e36a386161c40b3b969d1052041e88cd0be98e92845ec6e32072fc22dcefaa27" }
+            - { name: FABRIC_SESSION_IMAGE_SIG, value: "MEQCIG4lt4N8Tlksx8bHrCnzjJJlp5HibGUVKEPw3KmjmhnvAiB2Wm5SUxfL9FAtzvh93y2MT4Hf9ghEaymQLJIOuMZBGQ==" }
           # SOPS-encrypted to the cluster's age key (k8s/cluster/secrets, infra/router-secrets.py --box cluster).
           # router-secrets-github stays LAST: with a key in several envFrom sources the last one wins
           envFrom: [{ secretRef: { name: router-secrets, optional: true } }, { secretRef: { name: router-secrets-backup, optional: true } }, { secretRef: { name: router-secrets-browserbase, optional: true } }, { secretRef: { name: router-secrets-devices, optional: true } }, { secretRef: { name: router-secrets-livepush, optional: true } }, { secretRef: { name: router-secrets-runners, optional: true } }, { secretRef: { name: router-db } }, { secretRef: { name: router-secrets-objects } }, { secretRef: { name: router-seal } }, { secretRef: { name: router-secrets-aws, optional: true } }, { secretRef: { name: router-secrets-fabric, optional: true } }, { secretRef: { name: router-secrets-github, optional: true } }]
