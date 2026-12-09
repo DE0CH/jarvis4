@@ -32,7 +32,7 @@ spec:
       securityContext: { fsGroup: 65532 }
       containers:
         - name: router
-          image: ghcr.io/de0ch/jarvis4-router:sha-b27587706290@sha256:a4aeff0b02e1ded362900b04f9ecfffb925e7f0a28e5b17f4d3cdd4352ab2c60
+          image: ghcr.io/de0ch/jarvis4-router:sha-0b8a37b8479c@sha256:b4e74c89d40a9b7b065c50e396602267de9557d13c7889f263620301f23dbea5
           env:
             # the kernel's components (k8s/cluster/kernel): %s is the component's Service name
             - { name: KERNEL_URL, value: "http://%s.jarvis4-kernel.svc.cluster.local:8080" }
@@ -47,9 +47,9 @@ spec:
             # the key backups (storedocs.go): read from Jarvis 2's bucket (BACKUP_BUCKET, the read key may only read
             # there), written to Jarvis 4's own (versioned; the key adds versions only: infra/backup-read-key.py own-bucket)
             - { name: BACKUP_WRITE_BUCKET, value: jarvis4-backup-de0ch }
-            - { name: SESSION_IMAGE, value: "ghcr.io/de0ch/jarvis4-session:sha-b27587706290@sha256:bb5c1c1291cbf3ba48a000b8a377a664ee737d8867a44b11a1be654ac2faa60e" }
+            - { name: SESSION_IMAGE, value: "ghcr.io/de0ch/jarvis4-session:sha-0b8a37b8479c@sha256:bff64eb148fe324d584b68e7bd506e2ebe7b5ee516de6078f5277bc6855de91f" }
             # the CI key's signature over "jarvis2-session-image <SESSION_IMAGE>" (images.yml, keys/ci.pub): the phone checks it
-            - { name: SESSION_IMAGE_SIG, value: "MEQCIB3aolQE8bDZtTvWrmijeUX3vH9YUPx94ZfqjFTevcuLAiAgZq45GcuSG2ogUXLDyuUQFgq2mDNAWel4XMJH94+LZA==" }
+            - { name: SESSION_IMAGE_SIG, value: "MEUCIQC6Kai80ZgnspGKUdCddAjdZVOAogP3wKTO1CalizimxAIgLSdS6DEM/in1XkkddiHzE7vM/kzzSWyWDAx6q6rBu2s=" }
             # every earlier CI-pinned session image with its signature (session-image-sigs.txt here, images.yml)
             - { name: SESSION_IMAGE_SIGS_FILE, value: /sigs/session-image-sigs.txt }
             - { name: SESSION_REGION, value: lhr }
@@ -197,7 +197,7 @@ spec:
       securityContext: { fsGroup: 65532 }
       containers:
         - name: m-gateway
-          image: ghcr.io/de0ch/jarvis4-router:sha-b27587706290@sha256:a4aeff0b02e1ded362900b04f9ecfffb925e7f0a28e5b17f4d3cdd4352ab2c60
+          image: ghcr.io/de0ch/jarvis4-router:sha-0b8a37b8479c@sha256:b4e74c89d40a9b7b065c50e396602267de9557d13c7889f263620301f23dbea5
           args: [m-gateway]
           env:
             - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
