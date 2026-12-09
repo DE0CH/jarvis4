@@ -75,7 +75,7 @@ enum KernelSetup {
       guard let boot = r.secretsBoot, unclaimed.contains(boot.keys), r.member("secrets") == pinned else {
         throw TrustError.mismatch("the \(r.copy) roster doesn't name this iPhone's secrets and an empty one to take over")
       }
-      for m in cur.members where m.role != "secrets" && !r.retired.contains(m) {
+      for m in cur.members where m.role != "secrets" && !(m.role == "aviary" && r.member("aviary") == m.keys) && !r.retired.contains(m) {
         throw TrustError.mismatch("the \(r.copy) roster doesn't retire the serving \(m.role)")
       }
       return

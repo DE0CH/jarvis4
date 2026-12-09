@@ -114,4 +114,61 @@ extension RouterClient {
   func respond(_ id: String, signatures: [Data]) async throws -> RespondDTO {
     try await json("POST", "api/approvals/\(id)/respond", ["signature": signatures.map { $0.base64EncodedString() }.joined(separator: "\n")])
   }
+
+  // ---- Aviary-certified vault policy (default stores & conversation-scoped Face ID grants) ----
+  struct AviaryPolicy: Decodable, Equatable {
+    let kind: String
+    let nonce: String
+    let defaultStores: [String]
+    let grants: [String: [String]]
+  }
+
+  /// Signed Aviary policy from `kernel/secrets`: which stores auto-serve to Aviary-certified sandboxes and which
+  /// conversations hold extra Face ID grants.
+  func aviaryPolicy() async throws -> AviaryPolicy {
+    let n = CoreCrypto.nonce()
+    let doc = try await json("POST", "api/kernel/secrets/aviary/policy", ["nonce": n], as: SignedDoc.self)
+    let p = try CoreCrypto.decode(doc, by: try KernelTrust.key(), as: AviaryPolicy.self, what: "aviary policy")
+    guard p.kind == "aviary-policy", p.nonce == n else { throw TrustError.stale("aviary policy") }
+    return p
+  }
+
+  /// Face ID-signed update to `default_stores`.
+  func aviarySetDefaultStores(_ stores: [String], reason: String) async throws {
+    struct Req: Encodable { let at: String; let kind = "set-default-stores"; let nonce: String; let stores: [String] }
+    let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    let payload = String(decoding: try e.encode(Req(at: ISO8601DateFormatter().string(from: Date()), nonce: CoreCrypto.nonce(), stores: stores.sorted())), as: UTF8.self)
+    let sig = try await offMain { try PhoneKeys.shared.sign(payload, reason: reason) }
+    struct Ack: Decodable { let kind: String }
+    let doc = try await json("POST", "api/kernel/secrets/aviary/default-stores", ["doc": ["payload": payload, "sig": sig.base64EncodedString()]], as: SignedDoc.self)
+    guard (try CoreCrypto.decode(doc, by: try KernelTrust.key(), as: Ack.self, what: "default stores")).kind == "aviary-default-stores" else {
+      throw TrustError.stale("default stores")
+    }
+  }
+
+  /// Face ID-signed conversation-scoped extra-store grant.
+  func aviaryGrantConversation(_ conversationId: String, stores: [String], reason: String) async throws {
+    struct Req: Encodable { let at: String; let conversationId: String; let kind = "conversation-grant"; let nonce: String; let stores: [String] }
+    let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    let payload = String(decoding: try e.encode(Req(at: ISO8601DateFormatter().string(from: Date()), conversationId: conversationId, nonce: CoreCrypto.nonce(), stores: stores.sorted())), as: UTF8.self)
+    let sig = try await offMain { try PhoneKeys.shared.sign(payload, reason: reason) }
+    struct Ack: Decodable { let kind: String }
+    let doc = try await json("POST", "api/kernel/secrets/aviary/grants/add", ["doc": ["payload": payload, "sig": sig.base64EncodedString()]], as: SignedDoc.self)
+    guard (try CoreCrypto.decode(doc, by: try KernelTrust.key(), as: Ack.self, what: "conversation grant")).kind == "aviary-conversation-grant" else {
+      throw TrustError.stale("conversation grant")
+    }
+  }
+
+  /// Face ID-signed revocation of a conversation's extra-store grants (empty `stores` revokes all).
+  func aviaryDropConversation(_ conversationId: String, stores: [String] = [], reason: String) async throws {
+    struct Req: Encodable { let at: String; let conversationId: String; let kind = "conversation-drop"; let nonce: String; let stores: [String] }
+    let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    let payload = String(decoding: try e.encode(Req(at: ISO8601DateFormatter().string(from: Date()), conversationId: conversationId, nonce: CoreCrypto.nonce(), stores: stores.sorted())), as: UTF8.self)
+    let sig = try await offMain { try PhoneKeys.shared.sign(payload, reason: reason) }
+    struct Ack: Decodable { let kind: String }
+    let doc = try await json("POST", "api/kernel/secrets/aviary/grants/drop", ["doc": ["payload": payload, "sig": sig.base64EncodedString()]], as: SignedDoc.self)
+    guard (try CoreCrypto.decode(doc, by: try KernelTrust.key(), as: Ack.self, what: "conversation drop")).kind == "aviary-conversation-grant" else {
+      throw TrustError.stale("conversation drop")
+    }
+  }
 }

@@ -9,6 +9,7 @@
 //! update an open unlock of that store. It checks nothing about who may write: writing is protected only by the
 //! router.
 
+pub mod aviary;
 pub mod continuity;
 pub mod crypto;
 pub mod deploykeys;
@@ -97,6 +98,10 @@ pub(crate) struct Inner {
     pub root: String,
     pub stores: BTreeMap<String, BTreeMap<String, KeyEntry>>,
     pub not_sensitive: BTreeSet<String>,
+    /// Stores auto-served to valid Aviary-certified sandboxes with zero Face ID (Face ID-configurable).
+    pub default_stores: BTreeSet<String>,
+    /// Conversation-scoped Face ID grants for stores outside `default_stores` (`conversationId -> stores`).
+    pub conv_grants: BTreeMap<String, BTreeSet<String>>,
     pending: BTreeMap<String, PendingUnlock>,
     pub unlocked: BTreeMap<String, Unlocked>,
     pub pending_keys: BTreeMap<String, PendingDeployKey>,
@@ -218,6 +223,8 @@ impl Secrets {
                 root: String::new(),
                 stores: BTreeMap::new(),
                 not_sensitive: BTreeSet::new(),
+                default_stores: aviary::initial_default_stores(),
+                conv_grants: BTreeMap::new(),
                 pending: BTreeMap::new(),
                 unlocked: BTreeMap::new(),
                 pending_keys: BTreeMap::new(),

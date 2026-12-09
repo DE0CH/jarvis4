@@ -605,6 +605,17 @@ impl Registrar {
             .handle(pattern, Arc::new(move |w, req| f(&r, w, req)));
     }
 
+    /// an internal machine-listener route with its own cryptographic gate (e.g., Aviary spawn cert verified by secrets)
+    pub fn machine_public_fn(
+        &mut self,
+        pattern: &str,
+        f: impl Fn(&Arc<Router>, &mut W, &mut Req) + Send + Sync + 'static,
+    ) {
+        let r = self.r.clone();
+        self.machine
+            .handle(pattern, Arc::new(move |w, req| f(&r, w, req)));
+    }
+
     /// a setup route: the setup session's Access token
     pub fn setup_route(
         &mut self,

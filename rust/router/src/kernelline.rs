@@ -1661,4 +1661,14 @@ pub fn register_kernel(reg: &mut Registrar) {
     });
     reg.app("GET /api/kernel/secrets/{path...}", relay_secrets);
     reg.app("POST /api/kernel/secrets/{path...}", relay_secrets);
+    // Internal sandbox-to-vault pass-through for Aviary-certified sandboxes (zero trust in router: secrets verifies
+    // the Aviary spawn cert + PoP and seals directly to the caller's one-shot ephemeral P-256 key).
+    for path in ["/aviary/names", "/aviary/pull", "/aviary/grants/drop"] {
+        let p = path.to_string();
+        reg.machine_public_fn(&format!("POST {path}"), move |r, w, req| {
+            let b = req.read_body(4 << 20);
+            let body: Value = serde_json::from_slice(&b).unwrap_or_else(|_| json!({}));
+            r.kernel_relay(w, "secrets", "POST", &p, Some(&body), true);
+        });
+    }
 }

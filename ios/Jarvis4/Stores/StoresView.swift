@@ -10,6 +10,8 @@ struct StoresView: View {
   @Environment(AppModel.self) private var model
   /// the router's rows (keys, writers, explanations, about); nil until read
   @State private var rows: [String: StoreRowDTO] = [:]
+  /// Aviary default stores & active conversation grants from `kernel/secrets` (nil if not yet supported)
+  @State private var aviaryPolicy: RouterClient.AviaryPolicy?
   @State private var creating = false
   @State private var newName = ""
   @State private var markAsk: String?
@@ -50,6 +52,44 @@ struct StoresView: View {
       } header: { Text("Open unlocks") } footer: {
         Text("From the core's signed list.")
       }
+      if let pol = aviaryPolicy {
+        Section {
+          ForEach(model.stores.items) { s in
+            let isDefault = pol.defaultStores.contains(s.name)
+            HStack {
+              Text(s.name).font(.body.monospaced())
+              Spacer()
+              PendingButton(key: "default:\(s.name)", title: isDefault ? "Default" : "Add default") {
+                await toggleDefault(s.name, current: pol.defaultStores)
+              }
+              .buttonStyle(.borderless)
+              .foregroundStyle(isDefault ? .green : .accentColor)
+            }
+          }
+        } header: { Text("Aviary default stores") } footer: {
+          Text("Auto-served to Aviary-certified sandboxes without Face ID (changes require Face ID).")
+        }
+        if !pol.grants.isEmpty {
+          Section {
+            ForEach(pol.grants.keys.sorted(), id: \.self) { cid in
+              let stores = pol.grants[cid] ?? []
+              HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                  Text(cid.prefix(12)).font(.headline.monospaced())
+                  Text(stores.joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer()
+                PendingButton(key: "drop:\(cid)", title: "Revoke", role: .destructive) {
+                  await revokeGrant(cid)
+                }
+                .buttonStyle(.borderless)
+              }
+            }
+          } header: { Text("Conversation grants") } footer: {
+            Text("Extra stores granted via Face ID; persist across sandbox pause/resume until revoked.")
+          }
+        }
+      }
     }
     .overlay { if !model.stores.loaded && model.stores.error == nil { ProgressView("Loading stores…") } }
     .navigationTitle("Stores")
@@ -77,6 +117,27 @@ struct StoresView: View {
     await model.loadStores()
     if let list = try? await RouterClient.shared.storeRows() {
       rows = Dictionary(list.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+    if let pol = try? await RouterClient.shared.aviaryPolicy() {
+      aviaryPolicy = pol
+    }
+  }
+  private func toggleDefault(_ store: String, current: [String]) async {
+    var next = Set(current)
+    let adding = !next.contains(store)
+    if adding { next.insert(store) } else { next.remove(store) }
+    await run("default:" + store, "Signing…") {
+      try await RouterClient.shared.aviarySetDefaultStores(
+        Array(next),
+        reason: adding ? "Allow \(store) by default for Aviary sandboxes" : "Remove \(store) from Aviary default stores"
+      )
+      aviaryPolicy = try? await RouterClient.shared.aviaryPolicy()
+    }
+  }
+  private func revokeGrant(_ cid: String) async {
+    await run("drop:" + cid, "Revoking…") {
+      try await RouterClient.shared.aviaryDropConversation(cid, reason: "Revoke extra store grants for conversation \(cid.prefix(8))")
+      aviaryPolicy = try? await RouterClient.shared.aviaryPolicy()
     }
   }
   private func run(_ key: String, _ label: String, _ fn: () async throws -> Void) async {
