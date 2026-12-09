@@ -127,6 +127,10 @@ class JarvisUITestCase: XCTestCase {
         let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)), b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
         a.press(forDuration: 0.1, thenDragTo: b)
         sleep(1)
+      } else if e.exists && (!e.isHittable || e.frame.maxY > app.frame.height - 140) {
+        let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)), b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        a.press(forDuration: 0.1, thenDragTo: b)
+        sleep(1)
       }
       if e.isHittable { e.tap() }
       if (e.value(forKey: "hasKeyboardFocus") as? Bool) == true { break }
