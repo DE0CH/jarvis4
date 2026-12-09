@@ -54,6 +54,9 @@ manifest so it restarts with the new Secret. SRC is `env:VAR` (default `env:KEY`
                  (HERMIT_*: database, token keys, its callers' tokens, the fabric's TLS, the AWS scaler's key, JuiceFS)
                  (JFS_BUCKET, JFS_ACCESS_KEY, JFS_SECRET_KEY are left from the old JuiceFS sidecar: the next rewrite of
                  the part leaves them out; the CSI driver mounts /jfs, --part fabric-jfs)
+  --part fabric-spawn-key  k8s/cluster/fabric/secrets/hermit-spawn-key.enc.yaml, Secret hermit-spawn-key in
+                 jarvis4-fabric — HERMIT_SPAWN_SIGNING_KEY only (P-256 PKCS#8 private key; hermit signs sandbox spawn
+                 certs trusted by kernel/secrets via role "aviary" on the root-signed roster)
   --part fabric-db-hermit / fabric-db-jfs  basic-auth Secrets (username, password) of fabric-db's two roles
   --part fabric-jfs  k8s/cluster/fabric/secrets/hermit-juicefs.enc.yaml, Secret hermit-juicefs in jarvis4-fabric — the
                  JuiceFS CSI driver's secret of the PV hermit-jfs (k8s/cluster/fabric/juicefs.yaml): name=jarvis4-fabric,
@@ -73,8 +76,8 @@ BOXES = {  # box → (age recipient file, secrets dir, {part: manifest path unde
         "icloud-index": "services/icloud-index/icloud-index.yaml",
         "icloud-session": "services/icloud-index/icloud-index.yaml",
         "db": RT, "objects": RT, "seal": RT, "aws": RT, "wg-aws": RT,
-        "router-fabric": RT, "fabric": "fabric/hermit.yaml", "fabric-db-hermit": None, "fabric-db-jfs": None,
-        "fabric-jfs": None}),
+        "router-fabric": RT, "fabric": "fabric/hermit.yaml", "fabric-spawn-key": "fabric/hermit.yaml",
+        "fabric-db-hermit": None, "fabric-db-jfs": None, "fabric-jfs": None}),
 }
 RNS = "jarvis4-router"
 PARTS = {  # part → (file, Secret name, annotation, namespace)
@@ -105,11 +108,12 @@ FNS = "jarvis4-fabric"
 PARTS |= {  # the fabric (docs/PLAN-fabric.md): its parts live in k8s/cluster/fabric/secrets, applied with that tree
     "router-fabric": ("router-fabric.enc.yaml", "router-secrets-fabric", "jarvis2/secrets-rev-fabric", RNS),
     "fabric": ("hermit.enc.yaml", "hermit", "jarvis2/secrets-rev-fabric", FNS),
+    "fabric-spawn-key": ("hermit-spawn-key.enc.yaml", "hermit-spawn-key", "jarvis2/secrets-rev-fabric-spawn-key", FNS),
     "fabric-db-hermit": ("fabric-db-hermit.enc.yaml", "fabric-db-hermit", None, FNS),
     "fabric-db-jfs": ("fabric-db-jfs.enc.yaml", "fabric-db-jfs", None, FNS),
     "fabric-jfs": ("hermit-juicefs.enc.yaml", "hermit-juicefs", None, FNS),  # the CSI driver's, read at each mount
 }
-PART_DIRS |= {p: "k8s/cluster/fabric/secrets" for p in ("fabric", "fabric-db-hermit", "fabric-db-jfs", "fabric-jfs")}
+PART_DIRS |= {p: "k8s/cluster/fabric/secrets" for p in ("fabric", "fabric-spawn-key", "fabric-db-hermit", "fabric-db-jfs", "fabric-jfs")}
 SECRET_TYPES = {"postgres-app": "kubernetes.io/basic-auth", "fabric-db-hermit": "kubernetes.io/basic-auth",
                 "fabric-db-jfs": "kubernetes.io/basic-auth"}  # CloudNativePG's initdb secret is basic-auth
 

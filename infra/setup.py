@@ -547,7 +547,7 @@ def main():
         write_root_key(k)
         print(f"ok: root key {k[:16]}… written to keys/root.pub and k8s/cluster/kernel/root.pub: commit and push both")
     elif cmd == "kernel-roster":
-        kernel_roster(opt(args, "--copy"))
+        kernel_roster(opt(args, "--copy"), opt(args, "--aviary-key"))
     elif cmd == "kernel-flipped":
         kernel_flipped()
     elif cmd == "claude-login":
@@ -676,7 +676,7 @@ def component_identity(dep):
     return {k: m[k] for k in ("role", "signingKey", "agreementKey")}, None
 
 
-def kernel_roster(copy=None):
+def kernel_roster(copy=None, aviary_key=None):
     cur = call("GET", "/setup/kernel/roster")
     serving = cur["serving"]
     copy = copy or serving
@@ -697,11 +697,32 @@ def kernel_roster(copy=None):
         members.append(m)
         extra = f" ({dep}: {state.get('serving')}, master {'set' if state.get('master') else 'none'})" if state else ""
         print(f"  {m['role']:10} signing {m['signingKey'][:24]}…  agreement {m['agreementKey'][:24]}…{extra}")
+    if aviary_key is not None:
+        try:
+            raw = base64.b64decode(aviary_key, validate=True)
+            if len(raw) != 65 or raw[0] != 4:
+                raise ValueError("not uncompressed X9.63")
+            ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), raw)
+        except Exception:
+            raise SystemExit("--aviary-key: not a base64 uncompressed P-256 public key")
+        am = {"role": "aviary", "signingKey": aviary_key, "agreementKey": aviary_key}
+        members.append(am)
+        print(f"  {'aviary':10} signing {am['signingKey'][:24]}…  (spawn signer)")
+    elif "aviary" in now.get("members", {}):
+        am = now["members"]["aviary"]
+        members.append(am)
+        print(f"  {'aviary':10} signing {am['signingKey'][:24]}…  (carried forward)")
     keys = {m["signingKey"] for m in members}
-    # retired: for the other copy every serving member (it takes over from them); and the serving roster's keys this
-    # one no longer names that a line still holds something signed by (a restarted component's old keys; none when the
-    # kernel started empty, so its new volumes serve)
-    retired = [m for r, m in now.get("members", {}).items() if takeover and r != "secrets"]
+    # retired: for the other copy every serving member (it takes over from them, except an unchanged aviary key); and
+    # any rotated aviary key or serving roster key this one no longer names that a line still holds something signed by
+    retired = [
+        m for r, m in now.get("members", {}).items()
+        if r != "secrets"
+        and (
+            (takeover and not (r == "aviary" and m["signingKey"] in keys))
+            or (r == "aviary" and m["signingKey"] not in keys)
+        )
+    ]
     named = list(now.get("members", {}).values()) + now.get("retired", [])  # only keys the root key named
     still = [m for m in (cur.get("retiredInUse") or []) if m in named and m["role"] != "secrets"]
     for m in still:

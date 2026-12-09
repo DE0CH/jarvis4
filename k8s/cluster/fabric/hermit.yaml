@@ -18,7 +18,9 @@ spec:
   template:
     metadata:
       labels: { app: hermit }
-      annotations: { jarvis2/secrets-rev-fabric: "3863e46209c3" }
+      annotations:
+        jarvis2/secrets-rev-fabric: "3863e46209c3"
+        jarvis2/secrets-rev-fabric-spawn-key: "83832957b3c1"
     spec:
       serviceAccountName: hermit
       enableServiceLinks: false
@@ -37,7 +39,9 @@ spec:
             - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
             - { name: HERMIT_POD, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
             - { name: HERMIT_NAMESPACE, valueFrom: { fieldRef: { fieldPath: metadata.namespace } } }
-          envFrom: [{ secretRef: { name: hermit } }]
+          envFrom:
+            - { secretRef: { name: hermit } }
+            - { secretRef: { name: hermit-spawn-key } }
           readinessProbe: { httpGet: { path: /readyz, port: ops }, periodSeconds: 3, failureThreshold: 1 }
           livenessProbe: { httpGet: { path: /healthz, port: ops }, initialDelaySeconds: 5, periodSeconds: 10, failureThreshold: 6 }
           lifecycle: { preStop: { sleep: { seconds: 12 } } }

@@ -131,6 +131,27 @@ try:
 except SystemExit as e:
     assert "empty secrets" in str(e), e
 
+# 2b. aviary spawn-signing key: added with --aviary-key, carried forward unchanged across a flip without retiring,
+# and retired when rotated to a new key
+aviary_k1 = ec.generate_private_key(ec.SECP256R1())
+aviary_k2 = ec.generate_private_key(ec.SECP256R1())
+answers.update(answer("green", gks, {"master": ""}))
+S.kernel_roster("green", aviary_key=pub(aviary_k1))
+r = json.loads(filed[-1]["payload"])
+assert r["members"][0] == {"role": "aviary", "signingKey": pub(aviary_k1), "agreementKey": pub(aviary_k1)}, r["members"][0]
+router["serving"] = "green"
+router["current"] = {"payload": filed[-1]["payload"], "sig": sign(root_k, filed[-1]["payload"].encode())}
+bks = {k: (ec.generate_private_key(ec.SECP256R1()), ec.generate_private_key(ec.SECP256R1())) for k in ks}
+answers.update(answer("blue", bks, {"master": ""}))
+S.kernel_roster("blue")  # unchanged aviary carried forward, NOT retired
+r2 = json.loads(filed[-1]["payload"])
+assert r2["members"][0] == {"role": "aviary", "signingKey": pub(aviary_k1), "agreementKey": pub(aviary_k1)}, r2["members"][0]
+assert all(m["role"] != "aviary" for m in r2["retired"]), r2["retired"]
+S.kernel_roster("blue", aviary_key=pub(aviary_k2))  # rotated aviary: old key retired
+r3 = json.loads(filed[-1]["payload"])
+assert r3["members"][0] == {"role": "aviary", "signingKey": pub(aviary_k2), "agreementKey": pub(aviary_k2)}, r3["members"][0]
+assert {"role": "aviary", "signingKey": pub(aviary_k1), "agreementKey": pub(aviary_k1)} in r3["retired"], r3["retired"]
+
 # 3. kernel-root-key writes both copies (the ConfigMap's without a newline)
 os.makedirs(os.path.join(keys, "k8s"), exist_ok=True)
 S.ROOT = tempfile.mkdtemp(); os.makedirs(os.path.join(S.ROOT, "k8s", "cluster", "kernel"))
