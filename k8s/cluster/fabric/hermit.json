@@ -67,7 +67,12 @@
     "egressTarget": "10.77.0.4",
     "directEgress": true,
     "freeze": {
-      "bucket": "jarvis4-fabric-freeze--euc1-az2--x-s3"
+      "bucket": "jarvis4-fabric-images-795109470764"
+    },
+    "checkpoints": {
+      "enabled": true,
+      "intervalSeconds": 300,
+      "rollbackOnVanished": true
     },
     "gateway": {
       "name": "jarvis4-fabric-gw",
@@ -98,10 +103,22 @@
       "region": "eu-central-1",
       "launchTemplate": "jarvis4-fabric-host",
       "instanceType": "m6id.xlarge",
+      "instanceTypes": [
+        "m6id.xlarge",
+        "c6id.xlarge",
+        "r6id.xlarge"
+      ],
       "maxHosts": 5,
       "diskGiB": 220,
       "spot": true,
+      "rebalanceCooldownSeconds": 1800,
       "subnet": "subnet-08dafb7a50104d442",
+      "subnets": [
+        "subnet-08dafb7a50104d442",
+        "subnet-014a7ff3e6c224283",
+        "subnet-0ccc47f8cce3f6037"
+      ],
+      "securityGroup": "sg-0c26d02b65328dc19",
       "tags": {
         "app": "jarvis4-fabric-host",
         "hermit": "jarvis4"

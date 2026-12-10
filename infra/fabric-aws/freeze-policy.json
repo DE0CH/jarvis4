@@ -31,15 +31,35 @@
       "Resource": "arn:aws:s3:::jarvis4-fabric-images-795109470764/images/*"
     },
     {
-      "Sid": "ListImages",
+      "Sid": "ListImagesAndFrozen",
       "Effect": "Allow",
       "Action": "s3:ListBucket",
       "Resource": "arn:aws:s3:::jarvis4-fabric-images-795109470764",
       "Condition": {
         "StringLike": {
-          "s3:prefix": "images/*"
+          "s3:prefix": [
+            "images/*",
+            "frozen/*"
+          ]
         }
       }
+    },
+    {
+      "Sid": "WorkspacesObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:DeleteObject",
+        "s3:AbortMultipartUpload"
+      ],
+      "Resource": "arn:aws:s3:::jarvis4-fabric-workspaces-795109470764/*"
+    },
+    {
+      "Sid": "WorkspacesBucket",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::jarvis4-fabric-workspaces-795109470764"
     }
   ]
 }
