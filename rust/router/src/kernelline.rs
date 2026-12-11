@@ -349,6 +349,59 @@ impl Router {
     }
 
     /// a machine from the line's source; the session runs on it once the grant is on it
+    /// When the kernel spawner rejects a pinned old image (`wrong-image`), draft a fresh upgrade source on the
+    /// latest configured image (keeping the line's snapshot) and open a clean Inbox approval instead of failing raw.
+    fn request_image_upgrade_approval(
+        self: &Arc<Self>,
+        sid: &str,
+        s: &Session,
+        source_cert: &SDoc,
+        op: &crate::lifecycle::LcHandle,
+        why: &str,
+    ) -> bool {
+        let Ok(config) = self.session_config(s) else {
+            return false;
+        };
+        let mut snap = peek(source_cert)
+            .and_then(|c| c.source)
+            .map(|x| x.snapshot)
+            .unwrap_or_default();
+        if snap.is_empty() {
+            snap = self.newest_snap_sum(sid);
+        }
+        let img = self.source_image(s);
+        let Ok(draft) = self.kernel_source_draft(s, &config, &img, &snap) else {
+            return false;
+        };
+        self.set_state(sid, "approval", "");
+        self.add_approval(Approval {
+            kind: KERNEL_APPROVAL_KIND.into(),
+            session: sid.to_string(),
+            label: s.label.clone(),
+            challenge: Some(Doc {
+                payload: draft.payload,
+                sig: String::new(),
+            }),
+            options: BTreeMap::from([
+                (
+                    "permissionMode".to_string(),
+                    crate::flows::norm_mode(&s.permission_mode).to_string(),
+                ),
+                ("image".to_string(), img.clone()),
+            ]),
+            again: false,
+            ..Default::default()
+        });
+        op.note(
+            "",
+            &format!(
+                "spawner refused pinned image ({why}): requesting Deyao's approval in the Inbox to upgrade to {img}"
+            ),
+        );
+        op.end_joined("approval", "upgrade image approval requested");
+        true
+    }
+
     pub fn kernel_spawn(self: &Arc<Self>, sid: &str) {
         let s = self
             .st
@@ -461,6 +514,17 @@ impl Router {
                             "🔴 Jarvis 4 needs you — the kernel's spawner has no AWS key (it restarted), so no AWS session starts. Settings → Kernel → Recover gives it the key again (or the setup session: infra/setup.py kernel-aws-credentials).",
                         );
                     }
+                    if reason == "wrong-image"
+                        && self.request_image_upgrade_approval(
+                            sid,
+                            &s,
+                            &source_cert,
+                            &op,
+                            &format!("{e:#}"),
+                        )
+                    {
+                        return;
+                    }
                     // InsufficientInstanceCapacity, AWS error, or lost answer: retry up to KERNEL_SPAWN_TRIES.
                     let again = ke.is_none() || matches!(reason, REASON_HOST_FULL | REASON_AWS);
                     if !again || try_ >= KERNEL_SPAWN_TRIES {
@@ -530,6 +594,17 @@ impl Router {
                 Err(e) => {
                     if !init_waits(&e) || Instant::now() > end {
                         let _ = self.kernel_kill_up(&id, None);
+                        if reason_of(&e).is_some_and(|k| k.reason == "wrong-image")
+                            && self.request_image_upgrade_approval(
+                                sid,
+                                &s,
+                                &source_cert,
+                                &op,
+                                &format!("{e:#}"),
+                            )
+                        {
+                            return;
+                        }
                         return fail(&format!("start: {e:#}"));
                     }
                     std::thread::sleep(KERNEL_INIT_STEP);

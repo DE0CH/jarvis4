@@ -67,6 +67,15 @@ jobs:
           cfg=k8s/cluster/fabric/hermit.json
           host="$RUNNER_TEMP/aviary/fabric/host"
           fabric-aws --config "$cfg" publish-image
+          bucket=$(jq -r '.fabric.aws.imageBucket // empty' "$cfg")
+          region=$(jq -r '.fabric.aws.region // empty' "$cfg")
+          cur=$(jq -r '.sandbox.image // empty' "$cfg" | sed -n 's/.*@sha256://p')
+          if [ -n "$bucket" ] && [ -n "$region" ]; then
+            EXTRA_IMAGE_DIGESTS=$(aws s3api list-objects-v2 --region "$region" --bucket "$bucket" --prefix "images/" \
+              --query "reverse(sort_by(Contents[?ends_with(Key, '.tar.zst')], &LastModified))[].Key" --output text 2>/dev/null \
+              | tr '\t' '\n' | sed -E 's|^images/([0-9a-f]{64})\.tar\.zst$|\1|; t; d' | grep -vxF "$cur" | head -n 2 | paste -sd, - || true)
+            export EXTRA_IMAGE_DIGESTS
+          fi
           fabric-aws --config "$cfg" sync --host-dir "$host" ${FORCE:+--force}
           fabric-aws --config "$cfg" check
           echo "### fabric host AMI" >> "$GITHUB_STEP_SUMMARY"
