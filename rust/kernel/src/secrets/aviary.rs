@@ -496,6 +496,7 @@ fn drop_conv_stores(g: &mut Inner, conversation_id: &str, stores: &[String]) -> 
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::secrets::Unlocked;
