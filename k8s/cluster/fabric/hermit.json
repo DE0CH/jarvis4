@@ -18,7 +18,7 @@
     "title": "/etc/hermit/config/title-system.md"
   },
   "sandbox": {
-    "image": "ghcr.io/de0ch/claude-env-fabric:sha-8d117dce65f9@sha256:609fac8c9f23a4e171675d7359c465312ebea8f876cb017d85f9693fc575d4f2",
+    "image": "ghcr.io/de0ch/claude-env-fabric:sha-8d117dce65f9@sha256:f4c782eed355d2a9e7c8b2598c4e74b87c30ad0c473c11ce64502b0d59b97f7d",
     "cpu": 2,
     "memory": "7Gi",
     "pids": 32768,
@@ -105,7 +105,7 @@
       "instanceType": "m6id.xlarge",
       "instanceTypes": [
         "m6id.xlarge",
-          "r6id.xlarge"
+        "r6id.xlarge"
       ],
       "maxHosts": 5,
       "diskGiB": 220,
