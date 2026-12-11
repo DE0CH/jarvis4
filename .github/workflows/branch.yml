@@ -33,3 +33,19 @@ jobs:
           GATE_BRANCH: ${{ github.ref_name }}
           GATE_SHA: ${{ github.sha }}
           GATE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: actionlint + reusable-workflow permission check
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" -o actionlint.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz" | sha256sum -c -
+          tar -xzf actionlint.tar.gz actionlint
+          ./actionlint -color -shellcheck="" -pyflakes="" -config-file .github/actionlint.yaml .github/workflows/*.yml
+          python3 .github/ci/check-workflows.py .github/workflows

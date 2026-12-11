@@ -514,7 +514,10 @@ pub fn seed_repo_from_image(seed_root: &Path, name: &str, url: &str, dst: &Path)
         .is_ok_and(|o| o.status.success());
     if !cp_ok {
         let _ = fs::remove_dir_all(dst);
-        logf!("seed {name} from {} failed; falling back to git clone", baked.display());
+        logf!(
+            "seed {name} from {} failed; falling back to git clone",
+            baked.display()
+        );
         return false;
     }
     let _ = session_command("git", &["-C", &d, "remote", "set-url", "origin", url]).output();
@@ -530,13 +533,17 @@ pub fn seed_repo_from_image(seed_root: &Path, name: &str, url: &str, dst: &Path)
                 .filter(|b| !b.is_empty())
                 .unwrap_or_else(|| "main".to_string());
             let target = format!("origin/{branch}");
-            let _ = session_command("git", &["-C", &d, "merge", "-q", "--ff-only", &target]).output();
+            let _ =
+                session_command("git", &["-C", &d, "merge", "-q", "--ff-only", &target]).output();
             logf!("seeded {name} from baked image and fast-forwarded {target}");
         }
         Ok(o) => {
             let mut t = String::from_utf8_lossy(&o.stdout).into_owned();
             t.push_str(&String::from_utf8_lossy(&o.stderr));
-            logf!("seeded {name} from baked image (delta fetch skipped: {})", t.trim());
+            logf!(
+                "seeded {name} from baked image (delta fetch skipped: {})",
+                t.trim()
+            );
         }
         Err(e) => logf!("seeded {name} from baked image (delta fetch skipped: {e})"),
     }

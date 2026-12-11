@@ -327,10 +327,7 @@ fn git_clone_args_enables_parallel_checkout_and_skips_templates() {
 
 #[test]
 fn seed_repo_from_image_copies_and_fast_forwards() {
-    let tmp = std::env::temp_dir().join(format!(
-        "jarvis-boot-seed-test-{}",
-        std::process::id()
-    ));
+    let tmp = std::env::temp_dir().join(format!("jarvis-boot-seed-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let remote = tmp.join("remote.git");
     let work = tmp.join("work");
@@ -362,7 +359,15 @@ fn seed_repo_from_image_copies_and_fast_forwards() {
     run_git(&work, &["commit", "-q", "-m", "v1"]);
     run_git(&work, &["push", "-q", "origin", "main"]);
     // Bake image copy at v1
-    run_git(&tmp, &["clone", "-q", remote.to_str().unwrap(), baked.to_str().unwrap()]);
+    run_git(
+        &tmp,
+        &[
+            "clone",
+            "-q",
+            remote.to_str().unwrap(),
+            baked.to_str().unwrap(),
+        ],
+    );
     // Advance remote to v2 after the image was baked
     std::fs::write(work.join("b.txt"), "v2\n").unwrap();
     run_git(&work, &["add", "b.txt"]);

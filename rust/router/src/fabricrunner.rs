@@ -530,11 +530,7 @@ mod tests {
     /// a runner as the log says it: the session's runner, never read from a machine id (Deyao, 2026-11-20)
     #[test]
     fn a_runner_is_said_by_its_name() {
-        for (runner, want) in [
-            ("aws", "AWS"),
-            ("fabric", "the fabric"),
-            ("", "its runner"),
-        ] {
+        for (runner, want) in [("aws", "AWS"), ("fabric", "the fabric"), ("", "its runner")] {
             assert_eq!(crate::awsrunner::runner_label(runner), want, "{runner}");
         }
     }

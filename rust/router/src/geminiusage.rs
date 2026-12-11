@@ -1378,7 +1378,9 @@ mod tests {
             billing_account: "billingAccounts/013A24-3BB7DA-CCD478".into(),
             ..Default::default()
         };
-        r.gemini.accept_web_login(&r.st, web).unwrap();
+        r.gemini
+            .accept_web_login(&r.st, web)
+            .expect("accept web login");
         let (code, body) = app_do(&r, "GET", "/api/gemini/usage?refresh=1", "", &[]);
         assert_eq!(code, 200, "{body}");
         assert_eq!(body["credits"]["connected"], true);

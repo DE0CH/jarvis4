@@ -207,8 +207,7 @@ impl Router {
                 .map(|f| f.conversation.clone())
                 .unwrap_or_default()
         });
-        if let Some(detail) =
-            crate::fabricrunner::fabric_machine_lost_detail(&fabric_conv, machine)
+        if let Some(detail) = crate::fabricrunner::fabric_machine_lost_detail(&fabric_conv, machine)
         {
             l.fly = detail;
         }

@@ -149,13 +149,7 @@ fn apply_sample_steps() {
         "{s:?}"
     );
     // a gap longer than MAX_DELTA_H bills only MAX_DELTA_H
-    let (mut s, _, dh) = apply_sample(
-        Some(&s),
-        t0.add(hours(10)),
-        &smp(1.0, None),
-        30.0,
-        25.0,
-    );
+    let (mut s, _, dh) = apply_sample(Some(&s), t0.add(hours(10)), &smp(1.0, None), 30.0, 25.0);
     assert!(dh == MAX_DELTA_H && s.spent_usd == 6.0, "gap {dh} {s:?}");
     // clock going backwards bills nothing
     let (s2, _, dh) = apply_sample(Some(&s), t0.add(hours(9)), &smp(1.0, None), 30.0, 25.0);
@@ -179,13 +173,7 @@ fn apply_sample_steps() {
     let (s, a, _) = apply_sample(Some(&s), next(&s), &smp(0.0, None), 30.0, 25.0);
     assert!(a.enforce && !a.cap_dm, "still capped {a:?}");
     // a new month starts from zero
-    let (s, a, _) = apply_sample(
-        Some(&s),
-        at(2026, 11, 1, 0, 1),
-        &smp(1.0, None),
-        30.0,
-        25.0,
-    );
+    let (s, a, _) = apply_sample(Some(&s), at(2026, 11, 1, 0, 1), &smp(1.0, None), 30.0, 25.0);
     assert!(
         s.month == "2026-11" && s.spent_usd == 0.0 && !s.capped && !s.warned && !a.enforce,
         "new month {s:?} {a:?}"
@@ -199,13 +187,7 @@ fn apply_sample_steps() {
         last_sample_at: Some(last),
         ..Default::default()
     };
-    let (_, a, _) = apply_sample(
-        Some(&jump),
-        last.add(hours(5)),
-        &smp(3.0, None),
-        30.0,
-        25.0,
-    );
+    let (_, a, _) = apply_sample(Some(&jump), last.add(hours(5)), &smp(3.0, None), 30.0, 25.0);
     assert!(a.cap_dm && !a.warn_dm, "jump {a:?}");
 }
 
@@ -221,13 +203,7 @@ fn raised_lines_rearm() {
         last_sample_at: Some(t0),
         ..Default::default()
     };
-    let (s, a, _) = apply_sample(
-        Some(&st),
-        t0.add(hours(1)),
-        &smp(1.0, None),
-        40.0,
-        35.0,
-    );
+    let (s, a, _) = apply_sample(Some(&st), t0.add(hours(1)), &smp(1.0, None), 40.0, 35.0);
     assert!(
         !s.warned && a == BudgetActions::default(),
         "not re-armed {s:?} {a:?}"
@@ -247,13 +223,7 @@ fn raised_lines_rearm() {
         last_sample_at: Some(t0),
         ..Default::default()
     };
-    let (s, a, _) = apply_sample(
-        Some(&st),
-        t0.add(hours(1)),
-        &smp(1.0, None),
-        40.0,
-        35.0,
-    );
+    let (s, a, _) = apply_sample(Some(&st), t0.add(hours(1)), &smp(1.0, None), 40.0, 35.0);
     assert!(
         !s.capped && !a.enforce && !s.warned,
         "still capped {s:?} {a:?}"
@@ -276,10 +246,7 @@ fn thresholds() {
         (50.0, 40.0)
     );
     assert_eq!(
-        budget_thresholds(env(&[
-            ("BUDGET_USD", "0"),
-            ("BUDGET_WARN_USD", "0")
-        ])),
+        budget_thresholds(env(&[("BUDGET_USD", "0"), ("BUDGET_WARN_USD", "0")])),
         (0.0, 0.0)
     );
 }

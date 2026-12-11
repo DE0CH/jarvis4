@@ -158,7 +158,10 @@ impl Router {
             return Err(Busy(format!("machine {id} is not destroyed from here: {why}")).into());
         }
         (*ORPHAN_KILL.read().unwrap_or_else(|e| e.into_inner()))(self, id)?;
-        crate::logf!("machine {id} ({}) destroyed from the Machines view: it belonged to no session", or_dash(&m.region));
+        crate::logf!(
+            "machine {id} ({}) destroyed from the Machines view: it belonged to no session",
+            or_dash(&m.region)
+        );
         Ok(())
     }
 }

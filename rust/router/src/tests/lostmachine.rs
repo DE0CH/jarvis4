@@ -123,11 +123,10 @@ fn a_machine_stopped_outside_jarvis_resumes_from_the_newest_snapshot() {
         );
         let s = kernel_session(&kr, &sid);
         assert!(s.lost.is_none() && s.error.is_empty(), "{s:?}");
-        let m2 = kr
-            .k
-            .aws
-            .machine(&s.machine_id)
-            .unwrap_or_else(|| panic!("no machine"));
+        let m2 =
+            kr.k.aws
+                .machine(&s.machine_id)
+                .unwrap_or_else(|| panic!("no machine"));
         let (code, body) = kdo(&kr.machine_handler(), &m2, "GET", "/m/snapshot", "");
         assert!(
             code == 200 && body == tarball,

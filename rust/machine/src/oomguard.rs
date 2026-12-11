@@ -132,4 +132,3 @@ fn mlock_all() -> Result<()> {
     )?;
     Ok(())
 }
-

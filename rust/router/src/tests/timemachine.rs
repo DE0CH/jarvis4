@@ -836,3 +836,89 @@ fn frozen_tick_tracks_spot_evacuation_started_to_frozen_to_started() {
     assert!(tm.phase.is_empty());
     assert!(tm.back.is_some());
 }
+
+#[test]
+fn thaw_fresh_boot_fallback_preserves_why_and_delivers_wakeup_prompt() {
+    fn fallback_hermit(m: &str, p: &str, _b: Option<&Value>) -> anyhow::Result<(u16, Vec<u8>)> {
+        if m == "POST" && p.ends_with("/sandbox/thaw") {
+            return Ok((202, br#"{"state":"starting","phase":"creating"}"#.to_vec()));
+        }
+        Ok((
+            200,
+            br#"{"state":"ready","phase":"","thawFallback":true}"#.to_vec(),
+        ))
+    }
+
+    let _s = serial();
+    let _f = FakeHermit::install("frozen");
+    *FABRIC_HERMIT_CALL
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = fallback_hermit;
+
+    let r = new_test_router();
+    let delivered: std::sync::Arc<Mutex<Vec<(String, String)>>> =
+        std::sync::Arc::new(Mutex::new(Vec::new()));
+    let cap = delivered.clone();
+    *r.deliver_hook.write().unwrap_or_else(|e| e.into_inner()) =
+        Some(std::sync::Arc::new(move |_, sid, d| {
+            cap.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((sid.to_string(), d.kind));
+            Ok(())
+        }));
+
+    fabric_session(&r, "sFb", "x17");
+    r.st.do_(|d| {
+        if let Some(s) = d.sessions.get_mut("sFb") {
+            s.state = "frozen".into();
+            s.time_machine = Some(TimeMachine {
+                since: GoTime::now().utc(),
+                confirmed_frozen: true,
+                ..Default::default()
+            });
+        }
+    });
+
+    r.thaw("sFb", "GitHub CI DE0CH/aviary run 123 completed (success)")
+        .unwrap_or_else(|e| panic!("{e:#}"));
+
+    let s =
+        r.st.read(|d| d.sessions.get("sFb").cloned().unwrap_or_default());
+    assert_eq!(s.state, "started");
+    let tm = s.time_machine.as_ref().expect("time_machine");
+    assert_eq!(tm.why, "GitHub CI DE0CH/aviary run 123 completed (success)");
+    assert!(tm.back.is_some());
+    let got = delivered.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(
+        got,
+        vec![("sFb".to_string(), "time-machine-fallback".to_string())]
+    );
+}
+
+#[test]
+fn thaw_gone_fallback_preserves_wakeup_why_instead_of_overwriting() {
+    let _s = serial();
+    let _f = FakeHermit::install("gone");
+    let r = new_test_router();
+    fabric_session(&r, "sGoneWhy", "x18");
+    r.st.do_(|d| {
+        if let Some(s) = d.sessions.get_mut("sGoneWhy") {
+            s.state = "frozen".into();
+            s.time_machine = Some(TimeMachine {
+                since: GoTime::now().utc(),
+                confirmed_frozen: true,
+                ..Default::default()
+            });
+        }
+    });
+
+    r.recover_thaw_fallback(
+        "sGoneWhy",
+        "GitHub CI DE0CH/aviary run 999 completed (success)",
+    );
+    let s =
+        r.st.read(|d| d.sessions.get("sGoneWhy").cloned().unwrap_or_default());
+    let tm = s.time_machine.as_ref().expect("time_machine");
+    assert_eq!(tm.why, "GitHub CI DE0CH/aviary run 999 completed (success)");
+    assert!(tm.back.is_some());
+}

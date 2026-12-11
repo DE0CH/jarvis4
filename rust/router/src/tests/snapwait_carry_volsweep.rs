@@ -260,4 +260,3 @@ fn a_core_without_carried_secrets_changes_nothing() {
         "a failed forward moved or dropped a blob"
     );
 }
-

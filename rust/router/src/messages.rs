@@ -336,6 +336,11 @@ pub fn message_text(d: &Delivery) -> Option<(String, String, String)> {
             "Jarvis's login check (the session stopped on “Please run /login”; its login is in step again)".into(),
             String::new(),
         )),
+        "time-machine-fallback" => Some((
+            String::from_utf8_lossy(&input).into_owned(),
+            "Jarvis's Time Machine recovery (frozen RAM could not be restored; booted fresh from /workspace)".into(),
+            String::new(),
+        )),
         "upgraded" => Some((
             String::from_utf8_lossy(&input).into_owned(),
             format!("Jarvis's memory upgrade ({} → {})", d.from, d.to),

@@ -316,6 +316,10 @@ pub fn delivery_text(d: &Delivery, keys: &[String]) -> Result<(String, Vec<u8>)>
             ))
         }
         "continue" => Ok(("continue".into(), b"continue".to_vec())),
+        "time-machine-fallback" => Ok((
+            time_machine_fallback_text(),
+            TIME_MACHINE_FALLBACK_ATTESTED.as_bytes().to_vec(),
+        )),
         "resume-prompt" => {
             let t = resume_prompt_text(&d.text);
             if t.is_empty() {
@@ -897,6 +901,28 @@ pub fn lease_text(d: &Delivery, keys: &[String]) -> Result<String> {
         t += &format!(" Your note: {prompt}");
     }
     Ok(t)
+}
+
+/// Attested image-text matching `rust/router/src/vouch.rs::TIME_MACHINE_FALLBACK_TEXT`.
+pub const TIME_MACHINE_FALLBACK_ATTESTED: &str = "Time Machine thaw fell back to a fresh boot from /workspace because frozen RAM could not be restored (/tmp and background processes reset). Check GET $JARVIS_URL/m/api/time-machine for the wakeup reason and continue.";
+
+/// Renders the Time Machine fallback wakeup prompt, enriching it with `why` from `GET $JARVIS_URL/m/api/time-machine`
+/// when reachable so the agent receives its exact wakeup reason right away.
+pub fn time_machine_fallback_text() -> String {
+    let url = format!(
+        "http://{}/m/api/time-machine",
+        crate::apiproxy::API_PROXY_ADDR
+    );
+    if let Ok((200, body)) = crate::https::get(&url, &[], Duration::from_secs(2), 4096)
+        && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body)
+        && let Some(why) = v.get("why").and_then(|w| w.as_str()).map(str::trim)
+        && !why.is_empty()
+    {
+        return format!(
+            "[Time Machine wakeup] Restoring frozen RAM fell back to a fresh boot from /workspace (/tmp and background processes reset). Wakeup reason: {why}. Check current state and continue."
+        );
+    }
+    TIME_MACHINE_FALLBACK_ATTESTED.to_string()
 }
 
 // ---- watches (rust/router/src/watches.rs) ---------------------------------------------------------------------------------

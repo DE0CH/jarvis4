@@ -269,6 +269,9 @@ pub struct DeliveryResult {
     pub needs_approval: bool,
 }
 
+/// Attested image-text for a Time Machine thaw that fell back to a fresh container boot from `/workspace`.
+pub const TIME_MACHINE_FALLBACK_TEXT: &str = "Time Machine thaw fell back to a fresh boot from /workspace because frozen RAM could not be restored (/tmp and background processes reset). Check GET $JARVIS_URL/m/api/time-machine for the wakeup reason and continue.";
+
 /// what the core attests for a delivery (the machine recomputes it the same way) → (the input, its origin)
 pub fn attested(d: &Delivery) -> Result<(Vec<u8>, String)> {
     let signed_by = |r: &SignedRequest| format!("session-signed:{}", r.machine);
@@ -282,6 +285,10 @@ pub fn attested(d: &Delivery) -> Result<(Vec<u8>, String)> {
             Ok((b, signed_by(r)))
         }
         "continue" => Ok((b"continue".to_vec(), "image-text".into())),
+        "time-machine-fallback" => Ok((
+            TIME_MACHINE_FALLBACK_TEXT.as_bytes().to_vec(),
+            "image-text".into(),
+        )),
         "resume-prompt" => match crate::sessionapi::clean_resume_prompt(&d.text) {
             Ok(p) if !p.is_empty() => Ok((p.into_bytes(), "deyao".into())),
             _ => Err(anyhow!("resume-prompt: empty or too long")),
@@ -641,7 +648,9 @@ impl Router {
                 }
             }
             // timemachine.rs: anything that would resume a paused session thaws a frozen one
-            "frozen" => self.thaw(sid, &crate::timemachine::time_machine_why(&d.kind))?,
+            "frozen" => {
+                self.thaw_with_opts(sid, &crate::timemachine::time_machine_why(&d.kind), false)?
+            }
             "pausing" | "destroying" | "approval" => {
                 return Err(skip(&format!("the session is {state}")));
             }

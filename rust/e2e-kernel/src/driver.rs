@@ -3,9 +3,7 @@
 //! kernel documents and pull its secrets, pauses it (its snapshot goes into the next source), resumes it (a new machine
 //! restores that snapshot), flips kernel copies (blue → green → blue), and destroys it (the source burns).
 
-use crate::phone::{
-    Phone, env, harness_runs, logf, must, read_session, router, s, step, wait_for,
-};
+use crate::phone::{Phone, env, harness_runs, logf, must, read_session, router, s, step, wait_for};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -251,4 +249,3 @@ pub fn main(release: &mut dyn FnMut(&str) -> Result<String>) -> Result<()> {
     println!("e2e kernel: ok");
     Ok(())
 }
-

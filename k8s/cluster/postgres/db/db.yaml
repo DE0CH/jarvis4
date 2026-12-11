@@ -27,6 +27,8 @@ spec:
       - name: router
         ensure: present
         login: true
+        inRoles:
+          - pg_read_all_stats
         passwordSecret: { name: jarvis4-db-router }
   postgresql:
     parameters:

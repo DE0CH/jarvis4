@@ -1,10 +1,10 @@
 //! fabricrunner_test.go
+use crate::awsrunner::{Instance, LIST_AWS_MACHINES, ListAwsFn};
 use crate::awsrunner::{session_runners, valid_runner};
 use crate::fabricrunner::{
     FABRIC_ENV, FABRIC_MACHINE_STATE, FabricLine, HermitKeys, fabric_machine_state,
     parse_hermit_keys, verify_hst,
 };
-use crate::awsrunner::{Instance, LIST_AWS_MACHINES, ListAwsFn};
 use crate::kernelline::kernel_object;
 use crate::state::Session;
 use crate::testutil::*;
@@ -406,11 +406,7 @@ fn the_runner_is_the_sessions() {
             d.machines.insert(m.into(), sid.into());
         }
     });
-    for (sid, want) in [
-        ("sA", "AWS"),
-        ("sB", "the fabric"),
-        ("nope", "its runner"),
-    ] {
+    for (sid, want) in [("sA", "AWS"), ("sB", "the fabric"), ("nope", "its runner")] {
         assert_eq!(
             crate::awsrunner::runner_label(&r.runner_of_session(sid)),
             want,

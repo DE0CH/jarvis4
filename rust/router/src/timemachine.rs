@@ -273,15 +273,15 @@ fn hermit_call(method: &str, path: &str, body: Option<&Value>) -> Result<(u16, V
     f(method, path, body)
 }
 
-/// the conversation's sandbox `(state, phase)` at the fabric hermit (`("", "")` when it has none)
-pub fn hermit_sandbox_info(conversation: &str) -> Result<(String, String)> {
+/// the conversation's sandbox `(state, phase, thaw_fallback)` at the fabric hermit (`("", "", false)` when it has none)
+pub fn hermit_sandbox_status(conversation: &str) -> Result<(String, String, bool)> {
     let (code, b) = hermit_call(
         "GET",
         &format!("/v1/conversations/{conversation}/sandbox"),
         None,
     )?;
     if code == 404 {
-        return Ok((String::new(), String::new()));
+        return Ok((String::new(), String::new(), false));
     }
     if code / 100 != 2 {
         return Err(anyhow!(
@@ -290,18 +290,28 @@ pub fn hermit_sandbox_info(conversation: &str) -> Result<(String, String)> {
         ));
     }
     let v: Value = serde_json::from_slice(&b).map_err(|e| anyhow!("hermit: {e}"))?;
+    let pick_val = |name: &str| -> Option<&Value> {
+        v.as_object().and_then(|o| {
+            o.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v)
+        })
+    };
     let pick = |name: &str| -> String {
-        v.as_object()
-            .and_then(|o| {
-                o.iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
-                    .map(|(_, v)| v)
-            })
+        pick_val(name)
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string()
     };
-    Ok((pick("state"), pick("phase")))
+    let thaw_fallback = pick_val("thawFallback")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Ok((pick("state"), pick("phase"), thaw_fallback))
+}
+
+/// the conversation's sandbox `(state, phase)` at the fabric hermit (`("", "")` when it has none)
+pub fn hermit_sandbox_info(conversation: &str) -> Result<(String, String)> {
+    hermit_sandbox_status(conversation).map(|(st, phase, _)| (st, phase))
 }
 
 /// the conversation's sandbox state at the fabric hermit ("" when it has none)
@@ -375,8 +385,19 @@ pub fn thaw_sandbox_progress(
     conv: &str,
     wait_max: Duration,
     every: Duration,
-    mut on_phase: impl FnMut(&str),
+    on_phase: impl FnMut(&str),
 ) -> Result<()> {
+    thaw_sandbox_progress_outcome(conv, wait_max, every, on_phase).map(|_| ())
+}
+
+/// Thaws a frozen sandbox at hermit and returns `Ok(true)` if hermit had to fall back to a fresh boot from
+/// `/workspace` instead of restoring frozen RAM.
+pub fn thaw_sandbox_progress_outcome(
+    conv: &str,
+    wait_max: Duration,
+    every: Duration,
+    mut on_phase: impl FnMut(&str),
+) -> Result<bool> {
     let path = format!("/v1/conversations/{conv}/sandbox/thaw");
     let (code, b) = hermit_call("POST", &path, None)?;
     if code / 100 != 2 {
@@ -388,9 +409,9 @@ pub fn thaw_sandbox_progress(
     let deadline = Instant::now() + wait_max;
     let mut last_phase = String::new();
     loop {
-        if let Ok((st, phase)) = hermit_sandbox_info(conv) {
+        if let Ok((st, phase, thaw_fallback)) = hermit_sandbox_status(conv) {
             if st == "ready" {
-                return Ok(());
+                return Ok(thaw_fallback);
             }
             if st == "starting" && phase != last_phase {
                 last_phase = phase.clone();
@@ -669,15 +690,10 @@ impl Router {
             if let Err(e) = r.thaw(&sid, &why) {
                 crate::logf!("[time-machine] {sid}: the thaw failed: {e}");
                 if thaw_error_is_gone(&e) {
-                    r.mark_frozen_lost(&sid);
                     // Release the "thawing" lock before starting recovery from the session's
                     // persistent fabric files so Resume works in one tap on kernel lines.
                     drop(done.take());
-                    let is_kernel =
-                        r.st.read(|p| p.sessions.get(&sid).is_some_and(|s| s.kernel.is_some()));
-                    if is_kernel && let Err(re) = r.resume(&sid, false) {
-                        crate::logf!("[time-machine] {sid}: recovery resume failed: {re:#}");
-                    }
+                    r.recover_thaw_fallback(&sid, &why);
                     return;
                 }
                 r.st.do_(|p| {
@@ -700,6 +716,12 @@ impl Router {
     /// a frozen session comes back (hermit resumes it in place, or restores it from S3 on any host), and is `started`
     /// again once hermit has it running; why is what the machine's command reports
     pub fn thaw(&self, sid: &str, why: &str) -> Result<()> {
+        self.thaw_with_opts(sid, why, true)
+    }
+
+    /// Thaws a frozen session and, if hermit fell back to a fresh boot from `/workspace` (`thawFallback: true`),
+    /// optionally delivers the Time Machine fallback wakeup prompt so the freshly booted session continues with `why`.
+    pub fn thaw_with_opts(&self, sid: &str, why: &str, deliver_fallback: bool) -> Result<()> {
         let (conv, state) = self.st.read(|p| {
             p.sessions
                 .get(sid)
@@ -719,15 +741,111 @@ impl Router {
         }
         crate::logf!("[time-machine] {sid} thawing ({why})");
         self.set_thaw_phase(sid, "");
-        let res = thaw_sandbox_progress(&conv, THAW_WAIT_MAX, Duration::from_secs(3), |phase| {
-            self.set_thaw_phase(sid, phase);
-        });
-        if let Err(e) = res {
-            self.clear_thaw_phase(sid);
-            return Err(e);
-        }
+        let res =
+            thaw_sandbox_progress_outcome(&conv, THAW_WAIT_MAX, Duration::from_secs(3), |phase| {
+                self.set_thaw_phase(sid, phase);
+            });
+        let fresh_boot_fallback = match res {
+            Ok(fb) => fb,
+            Err(e) => {
+                self.clear_thaw_phase(sid);
+                return Err(e);
+            }
+        };
         self.back(sid, why);
+        if fresh_boot_fallback && deliver_fallback {
+            crate::logf!(
+                "[time-machine] {sid} thawed via fresh-boot fallback from /workspace; delivering wakeup prompt ({why})"
+            );
+            self.spawn_time_machine_fallback_delivery(sid);
+        }
         Ok(())
+    }
+
+    /// Delivers the attested Time Machine fallback wakeup prompt to a session whose frozen RAM could not be restored
+    /// and booted fresh from `/workspace`, falling back to `"continue"` on older session images.
+    pub fn deliver_time_machine_fallback(self: &Arc<Self>, sid: &str) {
+        let d = crate::types::Delivery {
+            id: crate::util::rand_id(),
+            kind: "time-machine-fallback".into(),
+            ..Default::default()
+        };
+        match crate::schedule::deliver_vouched_hook(self, sid, d) {
+            Ok(()) => {}
+            Err(e) if format!("{e:#}").contains("unknown delivery kind") => {
+                crate::logf!(
+                    "[time-machine] {sid}: session image lacks time-machine-fallback; falling back to continue"
+                );
+                let fallback = crate::types::Delivery {
+                    id: crate::util::rand_id(),
+                    kind: "continue".into(),
+                    ..Default::default()
+                };
+                if let Err(ce) = crate::schedule::deliver_vouched_hook(self, sid, fallback) {
+                    crate::logf!("[time-machine] {sid}: fallback continue delivery failed: {ce:#}");
+                }
+            }
+            Err(e) => {
+                crate::logf!("[time-machine] {sid}: fallback wakeup delivery failed: {e:#}");
+            }
+        }
+    }
+
+    fn spawn_time_machine_fallback_delivery(&self, sid: &str) {
+        let r = self.arc();
+        let sid = sid.to_string();
+        if r.deliver_hook
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+        {
+            r.deliver_time_machine_fallback(&sid);
+            return;
+        }
+        std::thread::spawn(move || {
+            r.deliver_time_machine_fallback(&sid);
+        });
+    }
+
+    /// Recovers a frozen session whose sandbox died during thaw (`thaw_error_is_gone`) by preserving the Time Machine
+    /// wakeup reason (`why`), starting a fresh fabric boot from `/workspace` on kernel lines, and delivering the
+    /// wakeup prompt once the fresh machine comes up instead of leaving the session failed.
+    pub fn recover_thaw_fallback(self: &Arc<Self>, sid: &str, why: &str) {
+        self.mark_frozen_lost_with_why(sid, why);
+        let is_kernel = self
+            .st
+            .read(|p| p.sessions.get(sid).is_some_and(|s| s.kernel.is_some()));
+        if !is_kernel {
+            return;
+        }
+        crate::logf!(
+            "[time-machine] {sid}: thaw lost sandbox; falling back to fresh boot from /workspace ({why})"
+        );
+        if let Err(re) = self.resume(sid, false) {
+            crate::logf!("[time-machine] {sid}: recovery resume failed: {re:#}");
+            return;
+        }
+        let r = self.clone();
+        let sid = sid.to_string();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(600);
+            loop {
+                let st = r.session_state(&sid).0;
+                if st == "started" {
+                    r.deliver_time_machine_fallback(&sid);
+                    return;
+                }
+                if matches!(st.as_str(), "failed" | "paused" | "destroyed" | "")
+                    || Instant::now() > deadline
+                {
+                    crate::logf!(
+                        "[time-machine] {sid}: recovery fresh boot ended in state {st:?}; skipping wakeup delivery"
+                    );
+                    return;
+                }
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        });
     }
 
     /// a fabric session the time machine has not brought back, and its conversation. Its state may have moved on from
@@ -782,6 +900,10 @@ impl Router {
     /// thaw the gone sandbox) and populates `Session.lost` so `kernel_resume` kills the vanished
     /// machine and starts a new sandbox on the session's persistent fabric files.
     pub fn mark_frozen_lost(&self, sid: &str) {
+        self.mark_frozen_lost_with_why(sid, "its frozen sandbox vanished");
+    }
+
+    pub fn mark_frozen_lost_with_why(&self, sid: &str, why: &str) {
         let (machine, conv) = self.st.read(|p| {
             p.sessions
                 .get(sid)
@@ -835,7 +957,7 @@ impl Router {
             if let Some(tm) = s.time_machine.as_mut()
                 && tm.back.is_none()
             {
-                tm.why = "its frozen sandbox vanished".into();
+                tm.why = why.to_string();
                 tm.back = Some(now);
             }
         });
@@ -926,7 +1048,7 @@ impl Router {
                 .collect()
         });
         for (id, conv, tm) in all {
-            let Ok((st, phase)) = hermit_sandbox_info(&conv) else {
+            let Ok((st, phase, thaw_fallback)) = hermit_sandbox_status(&conv) else {
                 continue;
             };
             if matches!(st.as_str(), "frozen" | "starting")
@@ -950,9 +1072,21 @@ impl Router {
                         continue;
                     }
                     self.back(&id, "the time");
+                    if thaw_fallback {
+                        crate::logf!(
+                            "[time-machine] {id} returned via fresh-boot fallback; delivering wakeup prompt (the time)"
+                        );
+                        self.spawn_time_machine_fallback_delivery(&id);
+                    }
                 }
                 (_, true) => {
-                    self.mark_frozen_lost(&id);
+                    if until.is_some_and(|u| u.since() >= time::Duration::ZERO)
+                        || tm.as_ref().is_some_and(|t| t.waking_since.is_some())
+                    {
+                        self.arc().recover_thaw_fallback(&id, "the time");
+                    } else {
+                        self.mark_frozen_lost(&id);
+                    }
                 }
                 _ => {
                     if st == "starting" {
@@ -970,7 +1104,7 @@ impl Router {
                         if let Err(e) = self.thaw(&id, "the time") {
                             crate::logf!("[time-machine] {id}: overdue until thaw failed: {e:#}");
                             if thaw_error_is_gone(&e) {
-                                self.mark_frozen_lost(&id);
+                                self.arc().recover_thaw_fallback(&id, "the time");
                             }
                         }
                         continue;
@@ -994,7 +1128,7 @@ impl Router {
                         {
                             crate::logf!("[time-machine] {id}: GitHub CI thaw failed: {e:#}");
                             if thaw_error_is_gone(&e) {
-                                self.mark_frozen_lost(&id);
+                                self.arc().recover_thaw_fallback(&id, &why);
                             }
                         }
                     }
