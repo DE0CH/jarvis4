@@ -97,7 +97,7 @@
       "maxRounds": 20,
       "maxDowntimeMs": 500,
       "idleCpu": 0.05,
-      "minAgeSeconds": 315360000
+      "minAgeSeconds": 60
     },
     "aws": {
       "region": "eu-central-1",
@@ -105,7 +105,10 @@
       "instanceType": "m6id.xlarge",
       "instanceTypes": [
         "m6id.xlarge",
-        "r6id.xlarge"
+        "r6id.xlarge",
+        "m6idn.xlarge",
+        "r6idn.xlarge",
+        "c6id.2xlarge"
       ],
       "maxHosts": 5,
       "diskGiB": 220,
