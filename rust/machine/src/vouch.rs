@@ -551,13 +551,6 @@ pub fn session_id(me: &str) -> String {
     }
 }
 
-pub fn read_vouched_bool(k: &str) -> bool {
-    read_vouched()
-        .get(k)
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-}
-
 pub fn read_vouched_int(k: &str) -> i64 {
     read_vouched()
         .get(k)

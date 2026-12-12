@@ -317,6 +317,7 @@ impl WorkerCount {
 }
 
 /// one conversation's count (None when it has none)
+#[cfg(test)]
 pub fn get(sid: &str) -> Option<WorkerFile> {
     lock().files.get(sid).cloned()
 }

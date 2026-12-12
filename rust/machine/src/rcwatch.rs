@@ -9,8 +9,76 @@
 use crate::claudelogin::{
     RC_ENABLE_TEXT, RC_TYPING, live_bridge, pane_text, rc_up_wait, send_keys, wait_until,
 };
-use crate::{logf, paths, util};
+use crate::{gojson, logf, paths, util};
+use serde::Deserialize;
+use std::path::PathBuf;
+use std::sync::RwLock;
 use std::time::{Duration, Instant};
+
+/// The session's Claude host as its registry file says.
+#[derive(Debug, Clone, Default)]
+pub struct HostStatus {
+    pub ok: bool,
+    /// idle | busy | waiting | shell …
+    pub status: String,
+    pub pid: i64,
+    /// its Remote Control entry ("" = none)
+    pub bridge: String,
+}
+
+/// claude's registry dir (tests move it)
+pub static CLAUDE_SESSIONS: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+pub fn claude_sessions() -> PathBuf {
+    CLAUDE_SESSIONS
+        .read()
+        .ok()
+        .and_then(|p| p.clone())
+        .unwrap_or_else(|| PathBuf::from("/home/claude/.claude/sessions"))
+}
+
+/// The Remote Control host's registry entry (else the first one).
+pub fn read_host() -> HostStatus {
+    #[derive(Deserialize, Default, Clone)]
+    #[serde(default)]
+    struct Entry {
+        pid: i64,
+        status: String,
+        #[serde(rename = "startedAt")]
+        started_at: i64,
+        #[serde(rename = "bridgeSessionId")]
+        bridge: String,
+    }
+    let mut files: Vec<PathBuf> = std::fs::read_dir(claude_sessions())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    files.sort();
+    let mut es: Vec<Entry> = files
+        .iter()
+        .filter_map(|f| std::fs::read(f).ok())
+        .filter_map(|b| gojson::unmarshal::<Entry>(&b).ok())
+        .filter(|e| e.pid > 0)
+        .collect();
+    if es.is_empty() {
+        return HostStatus::default();
+    }
+    es.sort_by_key(|e| e.started_at);
+    let h = es
+        .iter()
+        .find(|e| !e.bridge.is_empty())
+        .cloned()
+        .unwrap_or_else(|| es[0].clone());
+    HostStatus {
+        ok: true,
+        status: h.status,
+        pid: h.pid,
+        bridge: h.bridge,
+    }
+}
 
 const RC_EVERY: Duration = Duration::from_secs(60);
 pub const RC_DOWN_AFTER: Duration = Duration::from_secs(180);
@@ -64,7 +132,7 @@ pub fn rc_step(c: &mut RcClock, l: &RcLook, now: Instant) -> bool {
 
 /// the host as its registry file says, and its entry as claude.ai says
 pub fn look_rc() -> RcLook {
-    let h = crate::stall::read_host();
+    let h = read_host();
     if !h.ok
         || h.pid <= 0
         || nix::sys::signal::kill(nix::unistd::Pid::from_raw(h.pid as i32), None).is_err()
@@ -78,9 +146,8 @@ pub fn look_rc() -> RcLook {
         idle: h.status == "idle",
     };
     if h.status == "busy" {
-        // busy with background jobs only, as the stall watch tells it
         l.idle =
-            crate::screen::read_screen().is_some_and(|(s, _)| !crate::stall::turn_on_screen(&s));
+            crate::screen::read_screen().is_some_and(|(s, _)| !crate::screen::turn_on_screen(&s));
     }
     let key = h.bridge.strip_prefix("cse_").unwrap_or(&h.bridge);
     let key = key.strip_prefix("session_").unwrap_or(key);

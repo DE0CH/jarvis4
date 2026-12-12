@@ -148,8 +148,6 @@ pub fn supervise_normal() -> Result<()> {
     spawn(crate::memory::memory_reporter, &c);
     spawn(crate::disk::disk_reporter, &c);
     spawn(crate::screen::screen_reporter, &c);
-    std::thread::spawn(crate::stall::stall_watch); // the 15-minute watchdog on its own harness
-    std::thread::spawn(crate::pressure::pressure_watch_loop); // memory or disk pressure told to its own harness
     std::thread::spawn(crate::autoaccept::auto_accept); // in bypass, tool permission dialogs on its own pane allowed once
     std::thread::spawn(crate::rcwatch::rc_watch); // Remote Control brought back when it drops
     spawn(crate::apiproxy::serve_api_proxy, &c); // $JARVIS_URL for the session scripts

@@ -106,13 +106,7 @@ fn reset_seams() {
     *crate::memory::TEST_SIGNALS
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = None;
-    *crate::stall::TEST_SHELL_JOBS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = None;
     *crate::deliver::TEST_CHANNEL
-        .write()
-        .unwrap_or_else(|e| e.into_inner()) = None;
-    *crate::deliver::TEST_AVIARY_GATEWAY
         .write()
         .unwrap_or_else(|e| e.into_inner()) = None;
     *crate::claudelogin::TEST_STARTS
@@ -182,10 +176,7 @@ fn reset_seams() {
     *crate::memory::PROC_ROOT
         .write()
         .unwrap_or_else(|e| e.into_inner()) = None;
-    *crate::stall::CLAUDE_SESSIONS
-        .write()
-        .unwrap_or_else(|e| e.into_inner()) = None;
-    *crate::pressure::GUARD_LOG_PATH
+    *crate::rcwatch::CLAUDE_SESSIONS
         .write()
         .unwrap_or_else(|e| e.into_inner()) = None;
     *paths::PREDECESSOR_TMP

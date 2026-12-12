@@ -5,9 +5,18 @@
 
 use crate::client::Client;
 use crate::session::rescue_command;
-use crate::{logf, util};
+use crate::{logf, re, util};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
+
+// Claude Code's working line ("✻ Thinking… (12s · esc to interrupt)")
+re!(SPINNER_LINE = r"(?m)^\s*\S\s+[A-Z][\p{L}-]*…\s*\(\d");
+re!(ANSI_SEQ = r"\x1b\[[0-9;?]*[A-Za-z]");
+
+/// Whether the tmux pane currently shows a running Claude Code turn spinner.
+pub fn turn_on_screen(screen: &str) -> bool {
+    SPINNER_LINE.is_match(&ANSI_SEQ.replace_all(screen, ""))
+}
 
 /// the same capture the router's terminal holder runs (rust/router/src/terminal.rs snapCmd)
 pub const SCREEN_CMD: &str = r#"tmux capture-pane -p -e -t claude; printf '\n__CUR__%s\n' "$(tmux display-message -p -t claude '#{cursor_x},#{cursor_y},#{pane_width},#{pane_height},#{cursor_flag}')""#;

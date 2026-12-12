@@ -7,7 +7,7 @@
 
 use crate::claudelogin::{pane_text, send_keys};
 use crate::deliver::live_mode;
-use crate::stall::ANSI_SEQ;
+use crate::screen::ANSI_SEQ;
 use crate::{logf, paths, re, util};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
