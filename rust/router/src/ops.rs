@@ -72,7 +72,21 @@ pub fn register_ops(reg: &mut Registrar) {
     let r2 = r.clone();
     let h = r.require_deyao_or_device(Arc::new(move |w: &mut W, req: &mut Req| {
         let refresh = req.query("refresh") == "1" || req.query("refresh") == "true";
-        write_json(w, 200, &r2.ops_summary(refresh));
+        let mut summary = r2.ops_summary(refresh);
+        if (req.query("fabric") == "1" || req.query("fabric") == "true")
+            && let Some(obj) = summary.as_object_mut()
+        {
+            let tz = req.query("tz");
+            match crate::fabricops::fetch_snapshot((!tz.is_empty()).then_some(tz.as_str())) {
+                Ok(snap) => {
+                    obj.insert("fabricSnapshot".into(), snap);
+                }
+                Err(err) => {
+                    obj.insert("fabricError".into(), Value::String(err));
+                }
+            }
+        }
+        write_json(w, 200, &summary);
     }));
     reg.handle(pattern, h);
 }

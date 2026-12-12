@@ -523,6 +523,27 @@ pub fn register_devices(reg: &mut Registrar) {
     device_route(reg, "POST /api/remotes", |r, w, req| {
         r.propose_remote(w, req)
     });
+    // delete an aviary session from chat (hermit-jarvis delete_workspace, Deyao 2026-12-12: Jarvis 4 == YYC AI parity);
+    // lives on /api/remotes so it uses the same Access app and only touches aviary sessions
+    device_route(reg, "DELETE /api/remotes", |r, w, req| {
+        let id = req.query("id");
+        if id.is_empty() {
+            return jarvis_nethttp::write_error(w, 400, "missing id query parameter");
+        }
+        let harness = r.st.do_(|d| d.sessions.get(&id).map(|s| s.harness.clone()));
+        match harness.as_deref() {
+            None => write_json(w, 200, &json!({"ok": true, "gone": true})),
+            Some("aviary") => match r.destroy_with(&id, true) {
+                Err(e) => crate::schedule::schedule_err(w, &e),
+                Ok(()) => write_json(w, 200, &json!({"ok": true})),
+            },
+            Some(_) => jarvis_nethttp::write_error(
+                w,
+                403,
+                "only aviary sessions can be deleted via /api/remotes",
+            ),
+        }
+    });
     // whose machine signed a request for a service outside Jarvis 4 (machinesig.rs; hermit-jarvis)
     device_route(reg, "POST /api/machine-signatures/verify", |r, w, req| {
         r.verify_machine_signature(w, req)

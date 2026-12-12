@@ -43,6 +43,34 @@ pub fn register_fabric_ops(reg: &mut Registrar) {
     }
 }
 
+/// Fetches the fabric hermit's `/ops/snapshot` JSON using `FABRIC_HERMIT_URL` and
+/// `FABRIC_HERMIT_ADMIN_TOKEN` so `GET /api/ops?fabric=1` can embed it for `chat.deyaochen.com/ops/`.
+pub fn fetch_snapshot(tz: Option<&str>) -> Result<serde_json::Value, String> {
+    let base = env("FABRIC_HERMIT_URL");
+    let (base, token) = (base.trim_end_matches('/'), env("FABRIC_HERMIT_ADMIN_TOKEN"));
+    if base.is_empty() || token.is_empty() {
+        return Err(
+            "fabric ops not configured (FABRIC_HERMIT_URL, FABRIC_HERMIT_ADMIN_TOKEN)".into(),
+        );
+    }
+    let u = match tz.filter(|s| !s.is_empty()) {
+        Some(t) => format!("{base}/ops/snapshot?tz={t}"),
+        None => format!("{base}/ops/snapshot"),
+    };
+    let resp = FABRIC_OPS_CLIENT
+        .get(&u)
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Aviary-Protocol", "hermit-core=1")
+        .send()
+        .map_err(|e| format!("the fabric hermit did not answer: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format!("fabric hermit answered HTTP {status}"));
+    }
+    resp.json::<serde_json::Value>()
+        .map_err(|e| format!("fabric hermit returned bad JSON: {e}"))
+}
+
 fn fabric_ops(w: &mut W, req: &Req, path: &str) {
     let base = env("FABRIC_HERMIT_URL");
     let (base, token) = (base.trim_end_matches('/'), env("FABRIC_HERMIT_ADMIN_TOKEN"));

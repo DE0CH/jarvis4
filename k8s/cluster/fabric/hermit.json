@@ -136,7 +136,7 @@
   },
   "ops": {
     "timeZone": "Asia/Hong_Kong",
-    "chat": false,
+    "chat": true,
     "deployments": [
       "hermit"
     ],
