@@ -39,14 +39,12 @@
       "quotaGiB": 50,
       "quotaInodes": 5000000
     },
-    "mounts": [
-      {
-        "name": "home",
-        "path": "/home/claude",
-        "quotaGiB": 50,
-        "quotaInodes": 5000000
-      }
-    ],
+    "storage": {
+      "backend": "nvmeS3",
+      "bucket": "jarvis4-fabric-workspaces-795109470764",
+      "region": "eu-central-1"
+    },
+    "mounts": [],
     "tmpGiB": 50,
     "proxy": "http://sbx:{token}@{vip}:3128",
     "env": {}
