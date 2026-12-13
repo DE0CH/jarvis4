@@ -118,15 +118,33 @@ impl Router {
                 .last_snapshot_then(id, machine, Some(&stop_sent), destroying)
                 .err();
             let vol = self.machine_volume(machine);
-            if let Some(e) = serr.as_ref().filter(|_| !force) {
+            // Fabric sessions keep /workspace (JuiceFS or host-synced nvmeS3) and transcripts (magpie PG)
+            // outside the sandbox container: when a wedged/silent supervisor can't send a final snapshot on
+            // pause/restart/resume, force-destroy and replace the container instead of deadlocking forever.
+            // Destroying still respects `force` so a permanent archive isn't dropped without confirmation.
+            let fabric_recover = !destroying && self.is_fabric_session(id);
+            if let Some(e) = serr.as_ref().filter(|_| !force && !fabric_recover) {
                 self.keep_machine(id, machine, e);
                 return;
             }
             stop_sent(); // the kill below is the stop when no snapshot was asked for (one already here, or a machine never booted)
             if let Some(e) = &serr {
-                crate::logf!(
-                    "session {id}: {machine}'s final snapshot: {e:#}; going on (destroy anyway)"
-                );
+                if fabric_recover && !force {
+                    crate::logf!(
+                        "session {id}: {machine}'s final snapshot: {e:#}; fabric session preserves /workspace and transcript externally, replacing wedged sandbox"
+                    );
+                    self.lc_note(
+                        id,
+                        machine,
+                        &format!(
+                            "the final snapshot could not arrive ({e:#}); replacing the wedged fabric sandbox (/workspace and transcript stay outside the container)"
+                        ),
+                    );
+                } else {
+                    crate::logf!(
+                        "session {id}: {machine}'s final snapshot: {e:#}; going on (destroy anyway)"
+                    );
+                }
             }
             self.lc_note(id, machine, "asked the core to destroy the machine on Fly");
             if self.is_kernel_machine(machine) {

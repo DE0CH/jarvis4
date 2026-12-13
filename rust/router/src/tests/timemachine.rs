@@ -616,6 +616,53 @@ fn vanished_frozen_fabric_kernel_session_resumes_without_prior_snapshot() {
 }
 
 #[test]
+fn silent_fabric_kernel_session_self_recovers_on_pause_without_deadlock() {
+    use super::kernelline::{kernel_session, lost_rig};
+    use crate::autopilot::Liveness;
+
+    let (kr, sid, m1) = lost_rig();
+    let silent_at = GoTime::from_unix(GoTime::now().unix() - 3600).utc();
+    kr.st.do_(|d| {
+        if let Some(s) = d.sessions.get_mut(&sid) {
+            s.state = "started".into();
+            s.booted = m1.id.clone();
+            s.runner = "fabric".into();
+            s.fabric = Some(FabricLine {
+                conversation: format!("c-{sid}"),
+                machine: m1.id.clone(),
+                ..Default::default()
+            });
+            s.live = Some(Liveness {
+                last_report: silent_at,
+                ..Default::default()
+            });
+        }
+    });
+    // Non-forced destroy still keeps the machine so a permanent archive isn't silently dropped.
+    assert!(
+        !kr.final_snapshot_and_kill_for(&sid, &m1.id, true, false),
+        "non-forced destroy of a silent fabric session must still keep the machine for archive safety"
+    );
+    let kept = kernel_session(&kr, &sid);
+    assert!(
+        kept.state == "failed" && kept.snapshot_failed.contains("silent since"),
+        "{kept:?}"
+    );
+
+    // Pause / restart / resume on a silent fabric session force-destroys the wedged sandbox
+    // without setting no_snapshot, preserving /workspace and transcript externally.
+    assert!(
+        kr.final_snapshot_and_kill_next(&sid, &m1.id, None),
+        "silent fabric session must self-recover instead of deadlocking in keep_machine"
+    );
+    let after = kernel_session(&kr, &sid);
+    assert!(
+        after.snapshot_failed.is_empty() && after.no_snapshot.is_empty(),
+        "{after:?}"
+    );
+}
+
+#[test]
 fn thaw_async_404_marks_frozen_session_lost_instead_of_wedging() {
     fn always_404(_m: &str, _p: &str, _b: Option<&Value>) -> anyhow::Result<(u16, Vec<u8>)> {
         Ok((

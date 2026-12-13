@@ -1110,7 +1110,9 @@ impl Router {
                 return;
             };
             s.snapshot_failed.clear();
-            if snap.is_empty() && s.booted == machine {
+            // Fabric sessions keep /workspace and home on persistent fabric storage across sandboxes,
+            // so replacing a wedged/silent sandbox without a pause snapshot does not start empty.
+            if snap.is_empty() && s.booted == machine && s.fabric.is_none() {
                 let why = serr.map_or("it sent none".to_string(), |e| format!("{e:#}"));
                 s.no_snapshot = format!("machine {machine} left no snapshot ({why})");
             } else {
@@ -1221,6 +1223,7 @@ impl Router {
             }
             let l = s.kernel.clone().unwrap_or_default();
             if !upgrade
+                && !r.is_fabric_session(&id)
                 && let Some(sc) = l.source_cert.as_ref()
                 && let Some(c) = peek(sc)
                 && c.source.as_ref().is_some_and(|x| x.snapshot.is_empty())
