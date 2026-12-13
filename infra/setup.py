@@ -570,8 +570,13 @@ def main():
         act, dev = args[0], args[1]
         note = opt(args, "--note")
         print(json.dumps(call("POST", f"/setup/leases/{dev}/{act}", {"note": note} if note is not None else {}), indent=1))
-    elif cmd in ("resume", "restart"):
-        print(json.dumps(call("POST", "/setup/sessions/" + args[0] + "/" + cmd, {})))
+    elif cmd == "resume":
+        if not args or args[0].startswith("-") or any(a != "--upgrade" for a in args[1:]):
+            raise SystemExit("resume SESSION [--upgrade]")
+        body = {"upgrade": True} if "--upgrade" in args[1:] else {}
+        print(json.dumps(call("POST", "/setup/sessions/" + args[0] + "/resume", body)))
+    elif cmd == "restart":
+        print(json.dumps(call("POST", "/setup/sessions/" + args[0] + "/restart", {})))
     elif cmd == "pause":
         # pause (the snapshot if the machine answers) and cancel its wakeups and crons first
         print(json.dumps(call("POST", "/setup/sessions/" + args[0] + "/pause", {})))

@@ -761,9 +761,20 @@ pub fn register_jarvis1_import(reg: &mut Registrar) {
     reg.setup_signed(
         "POST /setup/sessions/{id}/resume",
         1 << 16,
-        |r, w, req, _| match r.resume(&req.path_value("id"), false) {
-            Err(e) => write_err(w, &e),
-            Ok(()) => write_json(w, 202, &json!({"ok": true})),
+        |r, w, req, b| {
+            #[derive(Deserialize, Default)]
+            #[serde(default)]
+            struct In {
+                upgrade: bool,
+            }
+            let i: In = jarvis_go::unmarshal(b).unwrap_or_default();
+            match r.resume(
+                &req.path_value("id"),
+                i.upgrade || req.query("upgrade") == "1",
+            ) {
+                Err(e) => write_err(w, &e),
+                Ok(()) => write_json(w, 202, &json!({"ok": true})),
+            }
         },
     );
     reg.setup_signed(
