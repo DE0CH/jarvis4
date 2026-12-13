@@ -2087,13 +2087,7 @@ impl Router {
             return Ok(());
         }
         // a machine that has gone silent can't answer: no wait
-        let last = self.st.do_(|d| {
-            d.sessions
-                .get(id)
-                .and_then(|x| x.live.as_ref().map(|l| l.last_report))
-                .unwrap_or_default()
-        });
-        if last.since().whole_seconds() > self.silent_after_secs.load(Ordering::Relaxed) {
+        if let Some(last) = self.machine_silent_since(id) {
             crate::logf!(
                 "session {id}: {machine} silent since {}; not waiting for a snapshot",
                 last.rfc3339()
@@ -2151,6 +2145,18 @@ impl Router {
             _ => self.lc_note(id, machine, "the machine answered: nothing to snapshot"),
         }
         Ok(())
+    }
+
+    /// Returns the last-report timestamp if the session's supervisor has been silent past `silent_after_secs`.
+    pub fn machine_silent_since(&self, id: &str) -> Option<GoTime> {
+        let last = self.st.do_(|d| {
+            d.sessions
+                .get(id)
+                .and_then(|x| x.live.as_ref().map(|l| l.last_report))
+                .unwrap_or_default()
+        });
+        (last.since().whole_seconds() > self.silent_after_secs.load(Ordering::Relaxed))
+            .then_some(last)
     }
 
     pub fn set_waiting(&self, id: &str, what: &str) {

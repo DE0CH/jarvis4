@@ -121,8 +121,11 @@ impl Router {
             // Fabric sessions keep /workspace (JuiceFS or host-synced nvmeS3) and transcripts (magpie PG)
             // outside the sandbox container: when a wedged/silent supervisor can't send a final snapshot on
             // pause/restart/resume, force-destroy and replace the container instead of deadlocking forever.
-            // Destroying still respects `force` so a permanent archive isn't dropped without confirmation.
-            let fabric_recover = !destroying && self.is_fabric_session(id);
+            // Destroying still respects `force` so a permanent archive isn't dropped without confirmation,
+            // and an alive (non-silent) fabric supervisor whose snapshot stalls still keeps its machine.
+            let fabric_recover = !destroying
+                && self.is_fabric_session(id)
+                && self.machine_silent_since(id).is_some();
             if let Some(e) = serr.as_ref().filter(|_| !force && !fabric_recover) {
                 self.keep_machine(id, machine, e);
                 return;
