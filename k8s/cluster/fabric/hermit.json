@@ -59,7 +59,8 @@
     "proxy": "http://sbx:{token}@{vip}:3128",
     "env": {
       "AVIARY_SECRETS_URL": "http://sbx:{token}@{vip}:3128/kernel"
-    }
+    },
+    "silenceSeconds": 31536000
   },
   "fabric": {
     "sandboxCidr": "10.205.0.0/16",
