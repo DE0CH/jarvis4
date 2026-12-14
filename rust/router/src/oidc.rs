@@ -10,14 +10,14 @@
 //!   `oidc-session-cert` and fresh P-256 PoP signature by `clientKey`, then files or lists Inbox requests
 //!   for this OIDC caller (so Deyao can review and approve elevation with Face ID in Jarvis Key iOS).
 
-use crate::http::{Registrar, read_body, write_json};
+use crate::http::Registrar;
 use crate::inbox::{Caller, INTENTS, InboxItem};
 use crate::kernel::kernel_error;
 use crate::router::Router;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jarvis_go::GoTime;
-use jarvis_nethttp::{Req, W, write_error};
+use jarvis_nethttp::{Req, W, write_error, write_json};
 use jarvis_sig::{Doc, strict_json, verify};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -67,7 +67,7 @@ fn proxy_kernel(r: &Router, w: &mut W, req: &mut Req, role: &str, path: &str) {
     let Some(k) = r.kernel.as_ref() else {
         return write_error(w, 503, "kernel is not configured on this router");
     };
-    let raw = read_body(req);
+    let raw = req.read_body(1 << 20);
     let body: Value = match serde_json::from_slice(&raw) {
         Ok(v) if v.is_object() => v,
         _ => return write_error(w, 400, "request body must be a JSON object"),
@@ -165,7 +165,7 @@ pub fn register_oidc(reg: &mut Registrar) {
     });
 
     reg.public_fn("POST /api/oidc/requests/list", |r, w, req| {
-        let raw = read_body(req);
+        let raw = req.read_body(1 << 20);
         let env: OidcInboxEnvelope = match serde_json::from_slice(&raw) {
             Ok(v) => v,
             Err(e) => return write_error(w, 400, &format!("bad oidc envelope: {e}")),
@@ -193,7 +193,7 @@ pub fn register_oidc(reg: &mut Registrar) {
     for it in INTENTS {
         let route_path = format!("/api/oidc/requests/{it}");
         reg.public_fn(&format!("POST {route_path}"), move |r, w, req| {
-            let raw = read_body(req);
+            let raw = req.read_body(1 << 20);
             let env: OidcInboxEnvelope = match serde_json::from_slice(&raw) {
                 Ok(v) => v,
                 Err(e) => return write_error(w, 400, &format!("bad oidc envelope: {e}")),
