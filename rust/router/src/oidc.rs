@@ -68,7 +68,7 @@ fn proxy_kernel(r: &Router, w: &mut W, req: &mut Req, role: &str, path: &str) {
         return write_error(w, 503, "kernel is not configured on this router");
     };
     let raw = req.read_body(1 << 20);
-    let body: Value = match serde_json::from_slice(&raw) {
+    let body: Value = match serde_json::from_slice::<Value>(&raw) {
         Ok(v) if v.is_object() => v,
         _ => return write_error(w, 400, "request body must be a JSON object"),
     };
