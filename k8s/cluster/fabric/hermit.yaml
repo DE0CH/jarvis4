@@ -75,6 +75,13 @@ spec:
   ports: [{ name: http, port: 80, targetPort: http }]
 ---
 apiVersion: v1
+kind: Service
+metadata: { name: magpie, namespace: jarvis4-fabric }
+spec:
+  type: ExternalName
+  externalName: magpie.services.svc.cluster.local
+---
+apiVersion: v1
 kind: ServiceAccount
 metadata: { name: hermit, namespace: jarvis4-fabric }
 ---
