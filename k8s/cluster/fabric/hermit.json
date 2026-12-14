@@ -47,7 +47,9 @@
     "mounts": [],
     "tmpGiB": 50,
     "proxy": "http://sbx:{token}@{vip}:3128",
-    "env": {}
+    "env": {
+      "AVIARY_SECRETS_URL": "http://sbx:{token}@{vip}:3128/kernel"
+    }
   },
   "fabric": {
     "sandboxCidr": "10.205.0.0/16",
@@ -83,7 +85,7 @@
     "cpuOvercommit": 1,
     "spareSlots": 0,
     "minAvailableMemory": "256Mi",
-    "minHostLifetimeSeconds": 900,
+    "minHostLifetimeSeconds": 0,
     "hostDeadSeconds": 30,
     "gatewayDeadSeconds": 120,
     "gatewaySettleSeconds": 120,

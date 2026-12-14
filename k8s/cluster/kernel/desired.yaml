@@ -353,6 +353,7 @@ spec:
     - from:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: jarvis4-router } }
         - { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: jarvis2-edge } }, podSelector: { matchLabels: { app: kernel-id } } }
+        - { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: services } }, podSelector: { matchLabels: { app: egress } } }
       ports: [{ port: 8080 }]
   egress: []
 ---
