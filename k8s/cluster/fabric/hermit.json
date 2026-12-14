@@ -6,10 +6,11 @@
   "signIn": {
     "access": [
       {
-        "teamDomain": "deyaochen.cloudflareaccess.com",
-        "audience": "0000000000000000000000000000000000000000000000000000000000000000"
+        "teamDomain": "de0ch.cloudflareaccess.com",
+        "audience": "a8442f994d2dc640346e5d411f37c257999208663a88c579a6540e34360a05ce"
       }
-    ]
+    ],
+    "appScheme": "dev.de0ch.jarvis4chat"
   },
   "catalogue": "/etc/hermit/catalogue/catalogue.json",
   "prompt": {
