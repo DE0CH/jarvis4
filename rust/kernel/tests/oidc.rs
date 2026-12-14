@@ -9,7 +9,7 @@ use jarvis_kernel::oidc::{
 };
 use jarvis_kernel::secrets::Secrets;
 use jarvis_kernel::secrets::aviary::SpawnCertPayload;
-use jarvis_sig::{AgreementKey, Doc, Signer, strict_json};
+use jarvis_sig::{Doc, Opener, Signer, strict_json};
 use rand_core::OsRng;
 use rsa::{Pkcs1v15Sign, RsaPrivateKey, RsaPublicKey};
 use serde_json::json;
@@ -180,5 +180,5 @@ fn oidc_exchange_mints_cert_accepted_by_secrets_and_blocks_mitm_and_replay() {
         serde_json::from_str(&names_doc.payload).unwrap_or_else(|e| panic!("names json: {e}"));
     assert_eq!(names_val["kind"], "aviary-names");
     assert_eq!(names_val["conversationId"], cert.conversation_id);
-    let _reply = AgreementKey::generate();
+    let _reply = Opener::generate();
 }
