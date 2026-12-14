@@ -32,10 +32,10 @@ spec:
               H=http://hermit.jarvis4-fabric.svc.cluster.local; C=0190f6c2-0000-7000-8000-00000000f006
               M="${MAGPIE%%,*}"; P="aviary-protocol: hermit-core=1"
               m() { curl -s -H "$P" -H "authorization: Bearer $M" -H 'content-type: application/json' "$@"; }
-              a() { curl -s -H "$P" -H "authorization: Bearer $ADMIN" -H 'aviary-admin: jarvis4@deyaochen.com' -H 'content-type: application/json' "$@"; }
+              a() { curl -s -H "$P" -H "authorization: Bearer $ADMIN" -H 'aviary-admin: chendeyao000@gmail.com' -H 'content-type: application/json' "$@"; }
               sleep 30   # the network policy that lets it in
               for i in $(seq 1 20); do
-                o=$(m -X PUT "$H/v1/conversations/$C/sandbox" -d '{"person":"jarvis4@deyaochen.com"}'); echo "== start: $o" | cut -c1-400
+                o=$(m -X PUT "$H/v1/conversations/$C/sandbox" -d '{"person":"bot@deyaochen.com"}'); echo "== start: $o" | cut -c1-400
                 case "$o" in *'"id":'*) break ;; esac; sleep 10
               done
               S=""; for i in $(seq 1 100); do

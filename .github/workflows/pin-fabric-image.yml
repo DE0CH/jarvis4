@@ -55,10 +55,9 @@ jobs:
           set -euo pipefail
           git fetch -q origin main && git reset -q --hard origin/main
           RF=k8s/cluster/router/router.yaml
-          HF=k8s/cluster/fabric/hermit.json
           sed -i -E "s#(name: FABRIC_SESSION_IMAGE, value: \")[^\"]*#\1${IMAGE}#" "$RF"
           grep -q "name: FABRIC_SESSION_IMAGE, value: \"${IMAGE}\"" "$RF" || { echo "$RF has no FABRIC_SESSION_IMAGE line"; exit 1; }
-          tmp="$(mktemp)"; jq --arg img "$IMAGE" '.sandbox.image = $img' "$HF" > "$tmp" && mv "$tmp" "$HF"
+          # Note: k8s/cluster/fabric/hermit.json sandbox.image is owned by aviary-deploy (hermit-sandbox), not claude-env-fabric.
           k="$(mktemp)"; printf '%s\n' "$CI_IMAGE_KEY" > "$k"
           SIG="$(printf '%s' "jarvis2-session-image ${IMAGE}" | openssl dgst -sha256 -sign "$k" | base64 -w0)"; rm -f "$k"
           sed -i -E "s#(name: FABRIC_SESSION_IMAGE_SIG, value: \")[^\"]*#\1${SIG}#" "$RF"

@@ -1,7 +1,7 @@
 {
   "product": {
-    "name": "Jarvis 4 fabric",
-    "locale": "en-GB"
+    "name": "Jarvis 4",
+    "locale": "en"
   },
   "signIn": {
     "access": [
@@ -11,6 +11,10 @@
       }
     ],
     "appScheme": "dev.de0ch.jarvis4chat"
+  },
+  "features": {
+    "personCards": true,
+    "projects": true
   },
   "catalogue": "/etc/hermit/catalogue/catalogue.json",
   "prompt": {
@@ -25,14 +29,19 @@
     "pids": 32768,
     "openFiles": 65536,
     "maxActive": 20,
-    "idleMinutes": 525600,
-    "maxLifetimeHours": 8760,
+    "maxActiveByPerson": {
+      "bot@deyaochen.com": 3
+    },
+    "notifyPersonLimit": {
+      "bot@deyaochen.com": false
+    },
+    "idleMinutes": 30,
+    "maxLifetimeHours": 8,
     "lifetimeGraceMinutes": 60,
-    "silenceSeconds": 31536000,
-    "capacityWaitSeconds": 300,
-    "hostWaitSeconds": 600,
-    "supervisorWaitSeconds": 3600,
-    "startDeadlineSeconds": 4200,
+    "capacityWaitSeconds": 60,
+    "hostWaitSeconds": 170,
+    "supervisorWaitSeconds": 120,
+    "startDeadlineSeconds": 480,
     "poolVictimIdleSeconds": 120,
     "reserveSeconds": 120,
     "activityEverySeconds": 15,
