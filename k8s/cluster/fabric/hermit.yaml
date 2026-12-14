@@ -19,7 +19,7 @@ spec:
     metadata:
       labels: { app: hermit }
       annotations:
-        jarvis2/secrets-rev-fabric: "3863e46209c3"
+        jarvis2/secrets-rev-fabric: "1b2c0286dc60"
         jarvis2/secrets-rev-fabric-spawn-key: "83832957b3c1"
     spec:
       serviceAccountName: hermit
