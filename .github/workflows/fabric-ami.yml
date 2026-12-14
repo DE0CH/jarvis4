@@ -12,7 +12,7 @@ name: fabric-ami
 on:
   push:
     branches: [main]
-    paths: ["k8s/cluster/fabric/hermit.json", "k8s/cluster/fabric/kustomization.yaml", ".github/workflows/fabric-ami.yml"]
+    paths: ["k8s/cluster/tenants/chat.yaml", ".github/workflows/fabric-ami.yml"]
   workflow_dispatch:
     inputs:
       force:
@@ -36,18 +36,23 @@ jobs:
         id: pins
         run: |
           set -euo pipefail
-          aviary=$(yq -r '.images[] | select(.name == "hermit") | .newTag' k8s/cluster/fabric/kustomization.yaml)
+          aviary=$(yq -r 'select(.kind == "Kustomization") | .spec.images[] | select(.name == "hermit") | .newTag' k8s/cluster/tenants/chat.yaml)
           [[ $aviary =~ ^[0-9a-f]{12}$ ]] || { echo "::error::hermit's newTag '$aviary' is not an aviary <sha12>"; exit 1; }
+          deploy_tag=$(yq -r 'select(.kind == "GitRepository") | .spec.ref.tag' k8s/cluster/tenants/chat.yaml)
+          [[ $deploy_tag =~ ^deploy-[0-9a-f]{12}$ ]] || { echo "::error::chat.yaml ref.tag '$deploy_tag' is not deploy-<sha12>"; exit 1; }
           echo "aviary=$aviary" >> "$GITHUB_OUTPUT"
+          echo "deploy_tag=$deploy_tag" >> "$GITHUB_OUTPUT"
       - name: free disk space (the fabric image is about 11 GB unpacked)
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - name: aviary at the pinned commit
         env:
           AVIARY: ${{ steps.pins.outputs.aviary }}
+          DEPLOY_TAG: ${{ steps.pins.outputs.deploy_tag }}
         run: |
           git clone -q --filter=blob:none https://github.com/DE0CH/aviary "$RUNNER_TEMP/aviary"
           git -C "$RUNNER_TEMP/aviary" checkout -q "$AVIARY"
           git -C "$RUNNER_TEMP/aviary" log -1 --format='aviary %H %s'
+          git clone -q --depth 1 --branch "$DEPLOY_TAG" https://github.com/DE0CH/aviary "$RUNNER_TEMP/aviary-deploy"
       - name: fabric-aws, built from the pinned aviary commit (crates/fabric-aws)
         run: |
           set -euo pipefail
@@ -57,14 +62,14 @@ jobs:
           sudo install -m755 target/release/fabric-aws /usr/local/bin/fabric-aws
       - name: crane
         run: curl -fsSL https://github.com/google/go-containerregistry/releases/download/v0.20.6/go-containerregistry_Linux_x86_64.tar.gz | sudo tar -xz -C /usr/local/bin crane
-      - name: reconcile image bucket and host AMI to k8s/cluster/fabric/hermit.json
+      - name: reconcile image bucket and host AMI to jarvis/deploy/hermit/hermit.json
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.FABRIC_AMI_AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.FABRIC_AMI_AWS_SECRET_ACCESS_KEY }}
           FORCE: ${{ inputs.force && '1' || '' }}
         run: |
           set -euo pipefail
-          cfg=k8s/cluster/fabric/hermit.json
+          cfg="$RUNNER_TEMP/aviary-deploy/jarvis/deploy/hermit/hermit.json"
           host="$RUNNER_TEMP/aviary/fabric/host"
           fabric-aws --config "$cfg" publish-image
           bucket=$(jq -r '.fabric.aws.imageBucket // empty' "$cfg")
