@@ -80,6 +80,7 @@ pub fn register_features(reg: &mut Registrar) {
     crate::sessionops::register_session_ops(reg); // sessionops.rs, uploads.rs, repos.rs
     crate::tasks::register_tasks(reg); // task instances (one-shot session lines), runs, schedules
     crate::inbox::register_inbox(reg); // requests waiting for the phone (the app's Inbox)
+    crate::oidc::register_oidc(reg); // public OIDC Vault + Inbox routes (verified by minter/secrets)
     crate::peermsg::register_peer_messages(reg); // one session telling another, through Jarvis
     crate::outcomes::register_outcomes(reg); // a session reads what became of its requests
     crate::messages::register_messages(reg); // messages held for Deyao to deliver or deny, his per-kind rules

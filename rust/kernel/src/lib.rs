@@ -10,6 +10,7 @@ pub mod minter;
 pub mod mover;
 pub mod notarizer;
 pub mod notary;
+pub mod oidc;
 pub mod secrets;
 pub mod serve;
 pub mod signers;

@@ -168,23 +168,30 @@ fn open_phone_doc<T: serde::de::DeserializeOwned>(g: &Inner, doc: &Doc) -> Resul
 
 impl Secrets {
     fn open_spawn_cert(&self, cert: &Doc) -> Result<SpawnCertPayload> {
-        let keys = self.trust.signing_keys(AVIARY_ROLE);
+        let c: SpawnCertPayload = strict_json(cert.payload.as_bytes())
+            .map_err(|e| fail(400, format!("bad spawn cert: {e}")))?;
+        let role = match c.kind.as_str() {
+            "aviary-spawn-cert" => AVIARY_ROLE,
+            crate::oidc::OIDC_CERT_KIND => crate::oidc::OIDC_CERT_ROLE,
+            _ => return Err(fail(400, "malformed spawn cert fields")),
+        };
+        let keys = self.trust.signing_keys(role);
         if keys.is_empty() {
             return Err(fail(
                 403,
-                "no aviary spawn-signing key on the root-signed kernel roster",
+                format!("no {role} signing key on the root-signed kernel roster"),
             ));
         }
         let verified = keys
             .iter()
             .any(|k| verify(k, cert.payload.as_bytes(), &cert.sig));
         if !verified {
-            return Err(fail(403, "spawn cert isn't signed by a trusted aviary key"));
+            return Err(fail(
+                403,
+                format!("spawn cert isn't signed by a trusted {role} key"),
+            ));
         }
-        let c: SpawnCertPayload = strict_json(cert.payload.as_bytes())
-            .map_err(|e| fail(400, format!("bad spawn cert: {e}")))?;
-        if c.kind != "aviary-spawn-cert"
-            || !valid_id(&c.sandbox_id)
+        if !valid_id(&c.sandbox_id)
             || !valid_id(&c.conversation_id)
             || c.sandbox_key.is_empty()
         {

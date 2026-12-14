@@ -69,6 +69,7 @@ pub mod mq;
 pub mod neverbooted;
 pub mod nextcore;
 pub mod objstore;
+pub mod oidc;
 pub mod oneshot;
 pub mod ops;
 pub mod outcomes;
