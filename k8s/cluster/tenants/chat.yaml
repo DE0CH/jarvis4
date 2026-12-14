@@ -12,7 +12,7 @@ spec:
   interval: 1m
   url: https://github.com/DE0CH/aviary
   ref:
-    tag: "deploy-9871f9e3cc08"  # written by aviary's deploy run
+    tag: "deploy-3ce600230197"  # written by aviary's deploy run
   # the chat's folder only (the repository holds much more)
   ignore: |
     /*
@@ -37,4 +37,4 @@ spec:
     - { name: magpie, newName: ghcr.io/de0ch/magpie, newTag: "9871f9e3cc08" }
     - { name: hermit, newName: ghcr.io/de0ch/hermit, newTag: "9871f9e3cc08" }
     - { name: pigeon-app, newName: ghcr.io/de0ch/pigeon-app, newTag: "a357071ebee9" }
-    - { name: egress, newName: ghcr.io/de0ch/egress, newTag: "d27aea18e60c" }
+    - { name: egress, newName: ghcr.io/de0ch/egress, newTag: "3ce600230197" }
