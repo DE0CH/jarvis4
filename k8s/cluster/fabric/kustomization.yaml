@@ -10,7 +10,7 @@ resources:
   - secrets
 images:
   # the aviary release (one commit for hermit and sandboxd: hermit.json fabric.sandboxd names the same release)
-  - { name: hermit, newName: ghcr.io/de0ch/hermit, newTag: "b5b47cbcaa41", digest: sha256:d06b2a044be5584b647ddbbfa613dcd3fd1bdd0d7c02707f86dc5280eb95a035 }
+  - { name: hermit, newName: ghcr.io/de0ch/hermit, newTag: "9871f9e3cc08", digest: sha256:3c6ab87f5b74162eb4439eefac0c9d5f9b195fca4bd432733370f8009f798a42 }
 configMapGenerator:
   - name: hermit-config
     namespace: jarvis4-fabric
