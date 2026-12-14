@@ -1477,6 +1477,7 @@ dependencies = [
  "rand_core 0.6.4",
  "regex",
  "reqwest",
+ "rsa",
  "russh",
  "serde",
  "serde_json",
