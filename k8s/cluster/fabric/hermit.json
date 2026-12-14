@@ -18,7 +18,7 @@
     "title": "/etc/hermit/config/title-system.md"
   },
   "sandbox": {
-    "image": "ghcr.io/de0ch/claude-env-fabric:sha-1c29766c1cb6@sha256:1516247ec6077c21bf3ccf80601f8d4a7c33837f534eae036e247f5ba4232e7c",
+    "image": "ghcr.io/de0ch/hermit-sandbox@sha256:2e50cf97ca35380e249a5674af72ed2395071045d4d539f146c13536752724b1",
     "cpu": 2,
     "memory": "7Gi",
     "pids": 32768,
@@ -60,10 +60,10 @@
     "egressPorts": [
       {
         "vip": 3128,
-        "target": 30128
+        "target": 30129
       }
     ],
-    "egressService": "router-fabric",
+    "egressService": "egress.services.svc.cluster.local",
     "egressTarget": "10.77.0.4",
     "directEgress": true,
     "freeze": {

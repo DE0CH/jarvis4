@@ -21,7 +21,7 @@ apiVersion: v1
 kind: ResourceQuota
 metadata: { name: services, namespace: services }
 spec:
-  hard: { limits.memory: 9Gi, requests.memory: 5Gi, limits.cpu: "12", persistentvolumeclaims: "4", requests.storage: 40Gi }
+  hard: { limits.memory: 16Gi, requests.memory: 8Gi, limits.cpu: "16", persistentvolumeclaims: "4", requests.storage: 40Gi }
 ---
 # the quota counts limits.cpu, so a container without one is refused; operators' own pods (CloudNativePG's initdb and
 # join Jobs, whose spec is fixed once created) get this default instead of being refused
