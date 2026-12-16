@@ -12,7 +12,7 @@ spec:
   interval: 1m
   url: https://github.com/DE0CH/aviary
   ref:
-    tag: "deploy-21c2631c3974"  # written by aviary's deploy run
+    tag: "deploy-76c1c285779d"  # written by aviary's deploy run
   # the chat's folder only (the repository holds much more)
   ignore: |
     /*
