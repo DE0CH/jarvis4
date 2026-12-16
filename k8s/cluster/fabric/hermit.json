@@ -23,7 +23,7 @@
     "title": "/etc/hermit/config/title-system.md"
   },
   "sandbox": {
-    "image": "ghcr.io/de0ch/hermit-sandbox@sha256:efeeafb327e8715846292c87d789a4b478d8ff8f2a72fd61da1ec917c40470f1",
+    "image": "ghcr.io/de0ch/hermit-sandbox@sha256:091e2cbc764d80c541a9796a4b7997796b0e4dd0e53d4b7c6cd06d9554ebee96",
     "cpu": 2,
     "memory": "7Gi",
     "pids": 32768,
@@ -90,7 +90,7 @@
       "url": "https://10.204.0.1:7443",
       "endpoint": "[2a01:4f8:c013:c93e::1]:51821"
     },
-    "sandboxd": "aviary-26e33aa90315",
+    "sandboxd": "aviary-57fde1a99faf",
     "runsc": "precopy-20261102.1",
     "cpuFeatures": "3dnowprefetch,abm,adx,aes,apic,avx,avx2,bmi1,bmi2,clflush,clwb,cmov,cx16,cx8,de,f16c,fma,fpu,fsgsbase,fxsr,ht,hypervisor,lahf_lm,lm,mca,mce,mmx,movbe,msr,mtrr,nx,osxsave,pae,pat,pclmulqdq,pdpe1gb,pge,pni,popcnt,pse,pse36,rdrand,rdseed,rdtscp,sep,smap,smep,sse,sse2,sse4_1,sse4_2,ssse3,syscall,tsc,vme,x2apic,xgetbv1,xsave,xsavec,xsaveopt",
     "cpuOvercommit": 1,
