@@ -22,14 +22,14 @@ spec:
         jarvis4/pool: services
       containers:
         - name: cleanup
-          image: postgres:16-alpine
+          image: ghcr.io/cloudnative-pg/postgresql:18.6-202609281634-minimal-trixie@sha256:4467d4cf7e502fbc29800b75d755ede477a765b25a506a58a0842a57a4bf42c9
           envFrom:
             - secretRef:
                 name: chat-magpie
           securityContext:
             runAsNonRoot: true
-            runAsUser: 70
-            runAsGroup: 70
+            runAsUser: 26
+            runAsGroup: 26
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
@@ -38,8 +38,7 @@ spec:
               type: RuntimeDefault
           command:
             - sh
-            - -euo
-            - pipefail
+            - -eu
             - -c
             - |
               psql "$MAGPIE_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
