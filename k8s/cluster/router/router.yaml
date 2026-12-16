@@ -146,16 +146,14 @@ spec:
     - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16] } }]
       ports: [{ port: 443 }]
 ---
-# the fabric machines' way in (rust/router/src/fabricrunner.rs): k3s ServiceLB binds 3128 on every node's addresses (the nodes'
-# firewall admits nothing from outside; the private guard admits the fabric gateway), and the gateway forwards the
-# sandboxes' 10.204.1.1:3128 to one node's private address (hermit.json fabric.egressTarget)
+# Legacy fabric machines' way in: moved off 3128 -> 3129 so services/egress-lb owns 10.77.0.4:3128 for Jarvis 4 chat.
 apiVersion: v1
 kind: Service
 metadata: { name: router-fabric, namespace: jarvis4-router }
 spec:
   type: LoadBalancer
   selector: { app: router }
-  ports: [{ name: fabric, port: 3128, targetPort: 3128 }]
+  ports: [{ name: fabric, port: 3129, targetPort: 3128 }]
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
