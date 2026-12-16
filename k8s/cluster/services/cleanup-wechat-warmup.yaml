@@ -1,0 +1,163 @@
+# One-shot cleanup Job (2026-12-16): delete wechat-warmup schedules, truncate the broken trailing
+# failed [recurring wakeup "wechat-warmup-..."] turns/events/rows from the WeChat conversation,
+# and clear the retired `deepseek/deepseek-v4.1-flash-1017@claude` model so the conversation is
+# restored to a clean idle state. Safe & idempotent; delete this manifest after it succeeds.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cleanup-wechat-warmup-20261216
+  namespace: services
+spec:
+  ttlSecondsAfterFinished: 86400
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app: magpie
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        jarvis4/pool: services
+      containers:
+        - name: cleanup
+          image: postgres:16-alpine
+          envFrom:
+            - secretRef:
+                name: chat-magpie
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          command:
+            - sh
+            - -euo
+            - pipefail
+            - -c
+            - |
+              psql "$MAGPIE_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+              BEGIN;
+
+              -- 1. Delete all active/paused wechat-warmup schedules so they never fire again.
+              WITH del_sched AS (
+                UPDATE schedules
+                   SET state = 'deleted',
+                       next_at = NULL,
+                       deleted_at = now(),
+                       updated_at = now()
+                 WHERE state <> 'deleted'
+                   AND (describe ILIKE '%wechat%' OR prompt ILIKE '%wechat-warmup%' OR prompt ILIKE '%wechat%warm%')
+                RETURNING id, conversation_id
+              )
+              SELECT count(*) AS deleted_schedules FROM del_sched;
+
+              -- 2. For any conversation whose trailing turns are failed wechat-warmup recurring wakeups
+              --    (or failed because of the retired `@claude` model), truncate ONLY that broken trailing
+              --    suffix so earlier good history stays contiguous and intact.
+              DO $$
+              DECLARE
+                cid uuid;
+                cut_turn_at timestamptz;
+                cut_event_seq bigint;
+                cut_row_seq bigint;
+                new_head_seq bigint;
+                new_row_head bigint;
+                new_last_turn uuid;
+                removed_turns int;
+                removed_events int;
+                removed_rows int;
+              BEGIN
+                FOR cid IN
+                  SELECT DISTINCT t.conversation_id
+                    FROM turns t
+                    JOIN events e ON e.conversation_id = t.conversation_id AND e.turn_id = t.id
+                   WHERE t.state = 'failed'
+                     AND (
+                       (e.kind = 'user.sent' AND e.data->>'text' LIKE '%[recurring wakeup "wechat-warmup-%')
+                       OR (e.data::text LIKE '%deepseek-v4.1-flash-1017@claude%')
+                     )
+                LOOP
+                  -- Find the last NON-broken turn (completed turn that wasn't a failed wechat-warmup/@claude turn)
+                  SELECT max(t.created_at) INTO cut_turn_at
+                    FROM turns t
+                   WHERE t.conversation_id = cid
+                     AND NOT (
+                       t.state = 'failed'
+                       AND EXISTS (
+                         SELECT 1 FROM events e
+                          WHERE e.conversation_id = cid AND e.turn_id = t.id
+                            AND (
+                              (e.kind = 'user.sent' AND e.data->>'text' LIKE '%[recurring wakeup "wechat-warmup-%')
+                              OR (e.data::text LIKE '%deepseek-v4.1-flash-1017@claude%')
+                            )
+                       )
+                     );
+
+                  -- Determine the earliest event seq & row seq of the broken trailing turns after cut_turn_at
+                  SELECT min(e.seq) INTO cut_event_seq
+                    FROM events e
+                    JOIN turns t ON t.id = e.turn_id AND t.conversation_id = e.conversation_id
+                   WHERE e.conversation_id = cid
+                     AND (cut_turn_at IS NULL OR t.created_at > cut_turn_at);
+
+                  SELECT min(r.row_id) INTO cut_row_seq
+                    FROM rows r
+                    JOIN turns t ON t.id = r.turn_id AND t.conversation_id = r.conversation_id
+                   WHERE r.conversation_id = cid
+                     AND (cut_turn_at IS NULL OR t.created_at > cut_turn_at);
+
+                  removed_rows := 0;
+                  IF cut_row_seq IS NOT NULL THEN
+                    DELETE FROM row_seqs WHERE conversation_id = cid AND seq >= cut_row_seq;
+                    DELETE FROM rows WHERE conversation_id = cid AND row_id >= cut_row_seq;
+                    GET DIAGNOSTICS removed_rows = ROW_COUNT;
+                  END IF;
+
+                  removed_events := 0;
+                  IF cut_event_seq IS NOT NULL THEN
+                    DELETE FROM events WHERE conversation_id = cid AND seq >= cut_event_seq;
+                    GET DIAGNOSTICS removed_events = ROW_COUNT;
+                  END IF;
+
+                  DELETE FROM turns
+                   WHERE conversation_id = cid
+                     AND (cut_turn_at IS NULL OR created_at > cut_turn_at);
+                  GET DIAGNOSTICS removed_turns = ROW_COUNT;
+
+                  SELECT coalesce(max(seq), 0) INTO new_head_seq FROM events WHERE conversation_id = cid;
+                  SELECT coalesce(max(seq), 0) INTO new_row_head FROM row_seqs WHERE conversation_id = cid;
+                  SELECT id INTO new_last_turn
+                    FROM turns
+                   WHERE conversation_id = cid
+                   ORDER BY created_at DESC
+                   LIMIT 1;
+
+                  UPDATE conversations
+                     SET head_seq = new_head_seq,
+                         row_head = new_row_head,
+                         epoch = epoch + 1,
+                         run_state = 'idle',
+                         active_turn = NULL,
+                         last_turn = new_last_turn,
+                         model = CASE WHEN model LIKE '%@claude' THEN NULL ELSE model END
+                   WHERE id = cid;
+
+                  RAISE NOTICE 'cleaned conversation %: removed % turns, % events, % rows (head_seq=%, row_head=%)',
+                    cid, removed_turns, removed_events, removed_rows, new_head_seq, new_row_head;
+                END LOOP;
+              END $$;
+
+              -- 3. Also clear any retired `@claude` model on conversations so none stay stuck.
+              UPDATE conversations
+                 SET model = NULL
+               WHERE model LIKE '%@claude';
+
+              COMMIT;
+              SQL
