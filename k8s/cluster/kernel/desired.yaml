@@ -29,6 +29,14 @@ metadata:
   name: jarvis4-kernel
   labels: { pod-security.kubernetes.io/enforce: restricted, jarvis2/ns: kernel }
 ---
+# Stable alias for the serving secrets copy (standby copy is scaled to 0 replicas), used by services/egress's `kernel` route.
+apiVersion: v1
+kind: Service
+metadata: { name: secrets, namespace: jarvis4-kernel }
+spec:
+  selector: { app: kernel, role: secrets }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata: { name: notary-{COPY}-data, namespace: jarvis4-kernel }

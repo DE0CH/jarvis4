@@ -58,7 +58,7 @@
     "tmpGiB": 50,
     "proxy": "http://sbx:{token}@{vip}:3128",
     "env": {
-      "AVIARY_SECRETS_URL": "http://sbx:{token}@{vip}:3128/kernel"
+      "AVIARY_SECRETS_URL": "http://sbx:{token}@kernel"
     },
     "silenceSeconds": 31536000
   },
