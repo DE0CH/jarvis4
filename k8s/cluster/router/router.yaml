@@ -88,7 +88,7 @@ spec:
             - { name: AWS_BUDGET_BUCKETS, value: "eu-central-1/jarvis4-fabric-images-795109470764" }
             - { name: FABRIC_MACHINE_ADDR, value: ":3128" }
             - { name: FABRIC_SESSION_IMAGE, value: "ghcr.io/de0ch/claude-env-fabric:sha-38e88d6a0707@sha256:a1bb1fa80ad06c3bdf4a5b7c93965600680f5519ec4366f961732db52912e00c" }
-            - { name: FABRIC_SESSION_IMAGE_SIG, value: "MEQCICIJR7OwPS00SKPUEo4HostYKdJq6r5MJy11ygXfkCN3AiAln2I9dZ3S4pH0izOeF2mwmeHbYgkIJFWolQhcn2NFkA==" }
+            - { name: FABRIC_SESSION_IMAGE_SIG, value: "MEYCIQCkcxuQTO0zQpMOmcvHinydjg90YBuTA4JfarMurBXrHwIhAOgsftZWl5P6e23v27aR/JBJm7B2LNMTqLG/NpIER8ab" }
           # SOPS-encrypted to the cluster's age key (k8s/cluster/secrets, infra/router-secrets.py --box cluster).
           # router-secrets-github stays LAST: with a key in several envFrom sources the last one wins
           envFrom: [{ secretRef: { name: router-secrets, optional: true } }, { secretRef: { name: router-secrets-backup, optional: true } }, { secretRef: { name: router-secrets-browserbase, optional: true } }, { secretRef: { name: router-secrets-devices, optional: true } }, { secretRef: { name: router-secrets-livepush, optional: true } }, { secretRef: { name: router-secrets-runners, optional: true } }, { secretRef: { name: router-db } }, { secretRef: { name: router-secrets-objects } }, { secretRef: { name: router-seal } }, { secretRef: { name: router-secrets-aws, optional: true } }, { secretRef: { name: router-secrets-fabric, optional: true } }, { secretRef: { name: router-secrets-github, optional: true } }]
