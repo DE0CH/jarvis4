@@ -48,6 +48,8 @@ spec:
       ports: [{ port: 8080 }]
     - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: jarvis4-router } }, podSelector: { matchLabels: { app: router } } }]
       ports: [{ port: 8080 }]
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: vault } }, podSelector: { matchLabels: { app: openbao } } }]
+      ports: [{ port: 8200 }]
     - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16] } }]
       ports: [{ port: 7844, protocol: UDP }, { port: 7844, protocol: TCP }, { port: 443, protocol: TCP }]
 ---

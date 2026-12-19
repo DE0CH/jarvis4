@@ -20,3 +20,10 @@ kind: Namespace
 metadata:
   name: jarvis4-router
   labels: { pod-security.kubernetes.io/enforce: restricted, jarvis2/ns: router }
+---
+# vault: stateless OpenBao secrets manager (k8s/cluster/vault), state in jarvis4-db Postgres
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vault
+  labels: { pod-security.kubernetes.io/enforce: restricted, jarvis2/ns: vault }

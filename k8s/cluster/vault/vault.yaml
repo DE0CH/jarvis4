@@ -1,0 +1,98 @@
+# OpenBao (v2.7.4) — stateless self-hosted secrets manager with native Control Groups ("junior asks senior" elevation).
+# Compute is stateless (no PVCs); encrypted state lives in CNPG Postgres (jarvis4-db, database `openbao`, 2-node sync
+# replication + 30-day Barman WAL/base backups to s3://jarvis4-db-de0ch). Unseal is manual (1-of-1 key stored offline
+# in Deyao's personal password manager); readinessProbe accepts sealed/uninit (200) so https://vault.deyaochen.com
+# stays reachable for day-1 init and post-reboot unseal.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: openbao-config, namespace: vault }
+data:
+  config.hcl: |
+    ui = true
+    disable_mlock = true
+    api_addr = "https://vault.deyaochen.com"
+
+    listener "tcp" {
+      address     = "0.0.0.0:8200"
+      tls_disable = 1
+    }
+
+    storage "postgresql" {
+      ha_enabled = "false"
+      table      = "openbao_kv_store"
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: openbao, namespace: vault }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: openbao } }
+  template:
+    metadata: { labels: { app: openbao } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: openbao
+          image: ghcr.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+          command: ["/usr/bin/bao", "server", "-config=/etc/openbao/config.hcl"]
+          ports: [{ name: http, containerPort: 8200 }]
+          env:
+            - name: BAO_PG_CONNECTION_URL
+              valueFrom: { secretKeyRef: { name: openbao-db, key: BAO_PG_CONNECTION_URL } }
+          readinessProbe:
+            httpGet: { path: "/v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200", port: 8200 }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: "/v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200", port: 8200 }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          volumeMounts:
+            - { name: config, mountPath: /etc/openbao, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+            seccompProfile: { type: RuntimeDefault }
+      securityContext: { fsGroup: 1000 }
+      volumes:
+        - name: config
+          configMap: { name: openbao-config }
+        - name: tmp
+          emptyDir: { sizeLimit: 32Mi }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: openbao, namespace: vault }
+spec:
+  selector: { app: openbao }
+  ports: [{ name: http, port: 8200, targetPort: 8200 }]
+---
+# Only cloudflared (vault.deyaochen.com) reaches OpenBao; OpenBao reaches only DNS, jarvis4-db Postgres (:5432),
+# and public HTTPS (:443, for Google OIDC discovery/JWKS).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: openbao, namespace: vault }
+spec:
+  podSelector: { matchLabels: { app: openbao } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: jarvis2-edge } }, podSelector: { matchLabels: { app: cloudflared } } }]
+      ports: [{ port: 8200 }]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { k8s-app: kube-dns } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: jarvis4-db } }, podSelector: { matchLabels: { cnpg.io/cluster: jarvis4-db } } }]
+      ports: [{ port: 5432, protocol: TCP }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10] } }, { ipBlock: { cidr: "::/0", except: ["fc00::/7", "fe80::/10"] } }]
+      ports: [{ port: 443, protocol: TCP }]

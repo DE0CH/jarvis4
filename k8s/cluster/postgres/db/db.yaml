@@ -30,6 +30,10 @@ spec:
         inRoles:
           - pg_read_all_stats
         passwordSecret: { name: jarvis4-db-router }
+      - name: openbao
+        ensure: present
+        login: true
+        passwordSecret: { name: jarvis4-db-openbao }
   postgresql:
     parameters:
       shared_buffers: 128MB
@@ -85,9 +89,17 @@ spec:
   method: plugin
   pluginConfiguration: { name: barman-cloud.cloudnative-pg.io }
 ---
-# Only the router (namespace jarvis4-router) reaches Postgres; the instances reach each other (replication, the instance
-# manager's :8000) and the operator reaches their instance managers. Egress stays open: the instances talk to the
-# Kubernetes API and to Object Storage.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata: { name: jarvis4-db-openbao, namespace: jarvis4-db }
+spec:
+  name: openbao
+  owner: openbao
+  cluster: { name: jarvis4-db }
+---
+# Only the router (namespace jarvis4-router) and OpenBao (namespace vault) reach Postgres; the instances reach each
+# other (replication, the instance manager's :8000) and the operator reaches their instance managers. Egress stays
+# open: the instances talk to the Kubernetes API and to Object Storage.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: { name: jarvis4-db, namespace: jarvis4-db }
@@ -96,6 +108,8 @@ spec:
   policyTypes: [Ingress]
   ingress:
     - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: jarvis4-router } } }]
+      ports: [{ port: 5432 }]
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: vault } }, podSelector: { matchLabels: { app: openbao } } }]
       ports: [{ port: 5432 }]
     - from: [{ podSelector: { matchLabels: { cnpg.io/cluster: jarvis4-db } } }]
       ports: [{ port: 5432 }, { port: 8000 }]

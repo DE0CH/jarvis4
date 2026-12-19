@@ -130,6 +130,26 @@ def devices():
 
 CLUSTER_ID_HOST = "kernel-id.deyaochen.com"
 CLUSTER_ID_ORIGIN = "http://kernel-id.jarvis2-edge.svc.cluster.local:8080"
+VAULT_HOST = "vault.deyaochen.com"
+VAULT_ORIGIN = "http://openbao.vault.svc.cluster.local:8200"
+
+
+def vault():
+    """Add/ensure vault.deyaochen.com on jarvis2-cluster tunnel + DNS (no Access wall: OpenBao enforces OIDC/AppRole)."""
+    tunnels = call("GET", f"/accounts/{ACCOUNT}/cfd_tunnel?name=jarvis2-cluster&is_deleted=false")
+    if not tunnels:
+        raise SystemExit("jarvis2-cluster tunnel not found")
+    tun = tunnels[0]
+    cfg = call("GET", f"/accounts/{ACCOUNT}/cfd_tunnel/{tun['id']}/configurations")
+    ingress = [r for r in (cfg.get("config", {}).get("ingress") or []) if r.get("hostname") != VAULT_HOST]
+    # Insert vault rule before the catch-all rule
+    catch_all = [r for r in ingress if not r.get("hostname")]
+    named = [r for r in ingress if r.get("hostname")]
+    named.append({"hostname": VAULT_HOST, "service": VAULT_ORIGIN})
+    call("PUT", f"/accounts/{ACCOUNT}/cfd_tunnel/{tun['id']}/configurations",
+         {"config": {"ingress": named + (catch_all or [{"service": "http_status:404"}])}})
+    dns(VAULT_HOST, tun["id"], "jarvis2-cluster")
+    print(f"ok: https://{VAULT_HOST}/ -> {VAULT_ORIGIN} on tunnel jarvis2-cluster ({tun['id']})")
 
 
 def cluster(out):
@@ -150,10 +170,12 @@ def cluster(out):
     tun = tunnels[0] if tunnels else call("POST", f"/accounts/{ACCOUNT}/cfd_tunnel", {"name": "jarvis2-cluster", "config_src": "cloudflare"})
     call("PUT", f"/accounts/{ACCOUNT}/cfd_tunnel/{tun['id']}/configurations", {"config": {"ingress": [
         {"hostname": HOST, "service": ORIGIN}, {"hostname": CLUSTER_ID_HOST, "service": CLUSTER_ID_ORIGIN},
+        {"hostname": VAULT_HOST, "service": VAULT_ORIGIN},
         {"service": "http_status:404"}]}})
     vals["TUNNEL_TOKEN"] = call("GET", f"/accounts/{ACCOUNT}/cfd_tunnel/{tun['id']}/token")
     dns(CLUSTER_ID_HOST, tun["id"], "jarvis2-cluster")
     dns(HOST, tun["id"], "jarvis2-cluster")
+    dns(VAULT_HOST, tun["id"], "jarvis2-cluster")
     write_out(out, vals)
     print(f"audiences (k8s/cluster/router/router.yaml): ACCESS_APP_AUD={aud} ACCESS_SETUP_AUD={setup_aud} "
           f"ACCESS_HEALTH_AUD={health_aud} HEALTH_CLIENT_ID={health['client_id']} SETUP_CLIENT_ID={setup['client_id']}")
@@ -203,6 +225,8 @@ def rehearsal(name, out):
 def main():
     if sys.argv[1:] == ["--devices"]:
         return devices()
+    if sys.argv[1:] == ["--vault"]:
+        return vault()
     if sys.argv[1:2] == ["--cluster"]:
         return cluster(sys.argv[2])
     if os.environ.get("REHEARSAL") and sys.argv[1:2]:
