@@ -1,8 +1,8 @@
-# OpenBao (v2.7.4) — stateless self-hosted secrets manager with native Control Groups ("junior asks senior" elevation).
+# OpenBao (v2.7.4-approvals fork) — stateless self-hosted secrets manager with native Control Groups ("junior asks senior"
+# elevation + Approvals Web UI inbox) and AWS KMS auto-unseal (eu-central-1, via official openbao-plugin-kms-aws v0.1.1).
 # Compute is stateless (no PVCs); encrypted state lives in CNPG Postgres (jarvis4-db, database `openbao`, 2-node sync
-# replication + 30-day Barman WAL/base backups to s3://jarvis4-db-de0ch). Unseal is manual (1-of-1 key stored offline
-# in Deyao's personal password manager); readinessProbe accepts sealed/uninit (200) so https://vault.deyaochen.com
-# stays reachable for day-1 init and post-reboot unseal.
+# replication + 30-day Barman WAL/base backups to s3://jarvis4-db-de0ch). Routine deploys/reboots auto-unseal via AWS KMS;
+# break-glass Recovery Key stays cold in Deyao's personal password manager.
 apiVersion: v1
 kind: ConfigMap
 metadata: { name: openbao-config, namespace: vault }
@@ -11,6 +11,13 @@ data:
     ui = true
     disable_mlock = true
     api_addr = "https://vault.deyaochen.com"
+    plugin_directory = "/openbao/plugins"
+
+    plugin "kms" "awskms" {
+      command   = "openbao-plugin-kms-aws"
+      version   = "v0.1.1"
+      sha256sum = "0dffe0a159a5bdbeb147a892595fe517de858f48a99a64f33fabc775af0eec76"
+    }
 
     listener "tcp" {
       address     = "0.0.0.0:8200"
@@ -36,8 +43,8 @@ spec:
       enableServiceLinks: false
       containers:
         - name: openbao
-          image: ghcr.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
-          command: ["/usr/bin/bao", "server", "-config=/etc/openbao/config.hcl"]
+          image: ghcr.io/de0ch/openbao:v2.7.4-approvals@sha256:f665c9318ec914b17e9f3f68b3d82db23376c12a86cbbbac474bc17815a66150
+          command: ["/usr/bin/bao", "server", "-config=/etc/openbao/config.hcl", "-config=/etc/openbao-seal/seal.hcl"]
           ports: [{ name: http, containerPort: 8200 }]
           env:
             - name: BAO_PG_CONNECTION_URL
@@ -52,10 +59,11 @@ spec:
             periodSeconds: 15
           volumeMounts:
             - { name: config, mountPath: /etc/openbao, readOnly: true }
+            - { name: seal, mountPath: /etc/openbao-seal, readOnly: true }
             - { name: tmp, mountPath: /tmp }
           resources:
             requests: { cpu: 25m, memory: 64Mi }
-            limits: { memory: 256Mi }
+            limits: { memory: 384Mi }
           securityContext:
             runAsNonRoot: true
             runAsUser: 100
@@ -68,6 +76,8 @@ spec:
       volumes:
         - name: config
           configMap: { name: openbao-config }
+        - name: seal
+          secret: { secretName: openbao-kms, defaultMode: 0440 }
         - name: tmp
           emptyDir: { sizeLimit: 32Mi }
 ---
