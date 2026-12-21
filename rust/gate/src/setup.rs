@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 /// GitHub Actions' app: the bypass a repo needs when its own workflows push main with the workflow token
 pub const ACTIONS_APP: i64 = 15368;
 
+/// OpenBao-brokered emergency main/CI-bypass GitHub App (`de0ch-emergency-bypass`)
+pub const EMERGENCY_BYPASS_APP: i64 = 6332017;
+
 /// main's ruleset: no deletion, no force push, updates only by the bypass actors, and the required status `gate`.
 /// actions: the repo's workflows push main with the workflow token (a pin, a land job), so GitHub Actions bypasses too
 pub fn ruleset_payload(branch: &str, actions: bool) -> Value {
@@ -28,11 +31,12 @@ pub fn ruleset_payload(branch: &str, actions: bool) -> Value {
                 "required_status_checks": [{"context": "gate"}]
             }}
         ],
-        // deploy keys (the pins, the gate's merge key, agents' pushes, which the claude-env hook turns away first) and
-        // the admin role (5, Deyao) keep updating main
+        // deploy keys (the pins, the gate's merge key, agents' pushes, which the claude-env hook turns away first),
+        // the admin role (5, Deyao), and the OpenBao-gated emergency bypass app keep updating main
         "bypass_actors": [
             {"actor_id": null, "actor_type": "DeployKey", "bypass_mode": "always"},
-            {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+            {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"},
+            {"actor_id": EMERGENCY_BYPASS_APP, "actor_type": "Integration", "bypass_mode": "always"}
         ]
     });
     if actions && let Some(b) = v["bypass_actors"].as_array_mut() {
@@ -85,18 +89,20 @@ mod tests {
         assert_eq!(v["bypass_actors"][0]["actor_type"], "DeployKey");
         assert_eq!(v["bypass_actors"][1]["actor_type"], "RepositoryRole");
         assert_eq!(v["bypass_actors"][1]["actor_id"], 5);
+        assert_eq!(v["bypass_actors"][2]["actor_type"], "Integration");
+        assert_eq!(v["bypass_actors"][2]["actor_id"], EMERGENCY_BYPASS_APP);
     }
 
     #[test]
     fn a_repo_whose_workflows_push_main_lets_actions_through() {
         let v = ruleset_payload("main", true);
-        assert_eq!(v["bypass_actors"].as_array().map(Vec::len), Some(3));
-        assert_eq!(v["bypass_actors"][2]["actor_id"], ACTIONS_APP);
+        assert_eq!(v["bypass_actors"].as_array().map(Vec::len), Some(4));
+        assert_eq!(v["bypass_actors"][3]["actor_id"], ACTIONS_APP);
         assert_eq!(
             ruleset_payload("main", false)["bypass_actors"]
                 .as_array()
                 .map(Vec::len),
-            Some(2)
+            Some(3)
         );
     }
 
