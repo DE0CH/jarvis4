@@ -5,7 +5,11 @@
 # break-glass Recovery Key stays cold in Deyao's personal password manager.
 apiVersion: v1
 kind: ConfigMap
-metadata: { name: openbao-config, namespace: vault }
+metadata:
+  name: openbao-config
+  namespace: vault
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 data:
   config.hcl: |
     ui = true
@@ -31,7 +35,11 @@ data:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: openbao, namespace: vault }
+metadata:
+  name: openbao
+  namespace: vault
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   replicas: 1
   strategy: { type: Recreate }
@@ -83,7 +91,11 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: openbao, namespace: vault }
+metadata:
+  name: openbao
+  namespace: vault
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   selector: { app: openbao }
   ports: [{ name: http, port: 8200, targetPort: 8200 }]
@@ -92,7 +104,11 @@ spec:
 # and public HTTPS (:443, for Google OIDC discovery/JWKS).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: { name: openbao, namespace: vault }
+metadata:
+  name: openbao
+  namespace: vault
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   podSelector: { matchLabels: { app: openbao } }
   policyTypes: [Ingress, Egress]
