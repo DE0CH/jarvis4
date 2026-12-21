@@ -58,6 +58,8 @@ spec:
           env:
             - name: NODE_NAME
               valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: GOMEMLIMIT
+              value: 384MiB
           envFrom: [{ secretRef: { name: alloy } }]
           volumeMounts:
             - { name: cfg, mountPath: /etc/alloy, readOnly: true }
@@ -65,7 +67,7 @@ spec:
             - { name: host, mountPath: /host, readOnly: true, mountPropagation: HostToContainer }
             # cAdvisor finds the cgroups through /sys/fs/cgroup, so the host's /sys goes there too
             - { name: sys, mountPath: /sys, readOnly: true }
-          resources: { requests: { cpu: 20m, memory: 96Mi }, limits: { memory: 300Mi } }
+          resources: { requests: { cpu: 20m, memory: 128Mi }, limits: { cpu: 500m, memory: 512Mi } }
           securityContext: { privileged: true, runAsUser: 0 }
       volumes:
         - { name: cfg, configMap: { name: alloy-node } }
