@@ -1650,10 +1650,9 @@ snapshot failed with "no space left on device", the machine was destroyed anyway
      without Vector's API or metrics port*: it sits in the sessions' org network, and the API's `tap` would stream every
      session's log to any machine there. *The Grafana account is a GitHub login (DE0CH)*: email signup's Turnstile never
      cleared from a session (Browserbase out of credit, IPRoyal's residential balance empty), and DE0CH's GitHub carries
-     chendeyao000@gmail.com. *The log read token lives in the new store `jarvis2-ops`, not `infra`* (the decision said
-     `infra`): `infra` held keys this session didn't, so the old core's whole-store write would have dropped them, and the
-     tokens had to be stored before the core release; `jarvis2-ops` holds all of Jarvis 4's operations credentials
-     (Grafana tokens, the alert webhook, the probe token, the router's backup key), written only by the setup path.
+     chendeyao000@gmail.com. *Credential storage.* An early whole-store update risked dropping unrelated credentials.
+     The current OpenBao layout separates Grafana read, ingestion and administration from each router operation.
+     See [Logs and metrics](RUNBOOK.md#logs-and-metrics-design-logs-and-metrics) for the records.
      *Alerts to Discord #jarvis2-alerts* through a webhook; rules as code (`infra/grafana.py`). *The external probe on
      `/healthz`* with its own path-scoped Access app and one service token, never past Access.
 

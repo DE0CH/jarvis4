@@ -749,7 +749,7 @@ a new session on the kernel, its boot from its documents, pause into a source wi
 **The services box** (`jarvis2-services`): delete the server, `BOX_KIND=services infra/create.sh` (a new age key,
 `keys/services-age.pub`; attached to the Network at 10.77.0.3 before its first boot), write its four parts again
 (`infra/router-secrets.py --box services --part search|icloud-index|icloud-session|alloy …`, values from `jarvis1`,
-`default`, `icloud-backup`, `identity` and `jarvis2-ops`), commit and push. Search and the iCloud index seed from their
+`default`, `icloud-backup`, `identity` and `secret/sensitive/infra/grafana/write`), commit and push. Search and the iCloud index seed from their
 Storage Box copies. Nothing else waits on it; the router reports search unreachable meanwhile.
 
 **The control box** (`jarvis2-control`), when it is gone (otherwise replace it with a move, above, with no gap):
@@ -945,8 +945,18 @@ exited (DECISIONS 194).
 ## Logs and metrics (DESIGN "Logs and metrics")
 
 Grafana Cloud stack `jumboshortbread1389` (https://jumboshortbread1389.grafana.net, EU Germany, Free: 50 GB logs, 10k
-metric series, 14 days). The account logs in **with GitHub as DE0CH** (no Grafana password). Credentials: the store
-`jarvis2-ops`.
+metric series, 14 days). The account logs in **with GitHub as DE0CH** (no Grafana password). OpenBao grants access to one operation per approval.
+The following paths are relative to `secret/sensitive/infra/`.
+
+| Task | Record | Field |
+| --- | --- | --- |
+| Query logs and metrics | `grafana/read` | `GRAFANA_READ_TOKEN` |
+| Ship telemetry | `grafana/write` | `GRAFANA_WRITE_TOKEN` |
+| Manage alert rules and contacts | `grafana/admin` | `GRAFANA_ADMIN_TOKEN` |
+| Run the uptime probe | `jarvis4-router/health-probe` | `HEALTH_PROBE_ID` and `HEALTH_PROBE_SECRET` |
+| Provide the router tunnel proof | `jarvis4-router/tunnel` | `TUNNEL_KEY` maps to `JARVIS2_TUNNEL_KEY` at runtime |
+| Move the router | `jarvis4-router/move` | `MOVE_KEY` |
+| Restore backups | `jarvis4-router/backup` | `ROUTER_BACKUP_AGE_KEY` |
 
 - **Query from a session** with `GRAFANA_READ_TOKEN`:
   `curl -u "1833850:$GRAFANA_READ_TOKEN" -G https://logs-prod-012.grafana.net/loki/api/v1/query_range --data-urlencode
@@ -982,7 +992,7 @@ metric series, 14 days). The account logs in **with GitHub as DE0CH** (no Grafan
   in memory (32 MB per file) and tries again every minute.
 - **No alerts (Deyao, 2026-10-24):** Grafana sends nothing; the alert rules, contact points, the Synthetic
   Monitoring probe and Discord #jarvis2-alerts are gone (DECISIONS 237). Logs and metrics are for looking things up.
-- **Re-minting** (each credential, when lost or leaked; then write it into `jarvis2-ops` with `infra/setup.py write`,
+- **Re-minting** (each credential, when lost or leaked; then write it to its OpenBao record above
   and into the boxes' parts where named):
   - `GRAFANA_WRITE_TOKEN`, `GRAFANA_READ_TOKEN`: grafana.com → the org's Access Policies (log in with GitHub):
     `jarvis2-boxes-write` (logs:write, metrics:write) and `jarvis2-read` (logs:read, metrics:read, alerts:read) → Add
